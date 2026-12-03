@@ -88,7 +88,6 @@ const AddressPageInner = () => {
   const pendingPaymentActionRef = useRef<(() => Promise<void>) | null>(null);
 
   const [platformFee, setPlatformFee] = useState(0);
-  const [shippingCharges, setShippingCharges] = useState(0);
   const [baseShippingFee, setBaseShippingFee] = useState(0);
   const [freeShippingThreshold, setFreeShippingThreshold] = useState(0);
 
@@ -256,6 +255,14 @@ const AddressPageInner = () => {
     : applicableCategories;
 
   const netItemsTotal = Math.max(0, grossItemsTotal - effectiveCouponDiscount);
+  const isFreeShippingCoupon =
+    (effectiveCouponMeta as { offerType?: string } | null)?.offerType ===
+    "FreeShipping";
+  const isFreeShipping =
+    isFreeShippingCoupon ||
+    baseShippingFee === 0 ||
+    (freeShippingThreshold > 0 && netItemsTotal >= freeShippingThreshold);
+  const shippingCharges = isFreeShipping ? 0 : baseShippingFee;
   const totalAmount = netItemsTotal + shippingCharges + platformFee;
   const totalWithoutCoupon = totalAmount + effectiveCouponDiscount;
 
@@ -341,33 +348,23 @@ const AddressPageInner = () => {
   }, [fetchAddresses]);
 
   useEffect(() => {
+    let isMounted = true;
     const fetchSettingsData = async () => {
       try {
         const settings = await getSettings();
+        if (!isMounted) return;
         setPlatformFee(Number(settings.platformFee) || 0);
         setBaseShippingFee(Number(settings.shippingFee) || 0);
         setFreeShippingThreshold(Number(settings.freeShippingThreshold) || 0);
-
-        const threshold = Number(settings.freeShippingThreshold) || 0;
-        if (netItemsTotal > threshold && threshold > 0) {
-          setShippingCharges(0);
-        } else {
-          setShippingCharges(Number(settings.shippingFee) || 0);
-        }
       } catch (err) {
         console.error("Failed to fetch settings", err);
       }
     };
     fetchSettingsData();
-  }, [netItemsTotal]);
-
-  useEffect(() => {
-    if (netItemsTotal > freeShippingThreshold && freeShippingThreshold > 0) {
-      setShippingCharges(0);
-    } else {
-      setShippingCharges(baseShippingFee);
-    }
-  }, [netItemsTotal, freeShippingThreshold, baseShippingFee]);
+    return () => {
+      isMounted = false;
+    };
+  }, []);
 
   const handleEditAddress = (address: Address) => {
     setEditingAddress(address);
@@ -696,7 +693,25 @@ const AddressPageInner = () => {
             image: item.product.mainImage?.url || item.variantImage || "",
             price: item.discountPrice || item.price,
             quantity: item.quantity,
-            gstPercent: item.product?.gstPercent || 0,
+            gstPercent:
+              (item.product as any)?.category?.noGst
+                ? 0
+                : (item.product as any)?.hasCustomGst
+                  ? Number(item.product?.gstPercent ?? 0)
+                  : item.product?.gstPercent !== undefined &&
+                      item.product?.gstPercent !== null &&
+                      Number(item.product.gstPercent) > 0
+                    ? Number(item.product.gstPercent)
+                    : (item.product as any)?.category?.gstPercent !== undefined &&
+                        (item.product as any)?.category?.gstPercent !== null &&
+                        Number((item.product as any).category.gstPercent) > 0
+                      ? Number((item.product as any).category.gstPercent)
+                      : Number(settings?.taxPercentage || 0),
+            hsnCode:
+              (item.product as any)?.hsnCode ||
+              (item.product as any)?.category?.hsnCode ||
+              settings?.globalHsnCode ||
+              "",
             variant: {
               _id: resolvedVariantId,
               size: item.size,
@@ -723,7 +738,7 @@ const AddressPageInner = () => {
           {
             itemsPrice: grossItemsTotal,
             shippingPrice: shippingCharges,
-            taxPrice: platformFee,
+            platformFee: platformFee,
             totalPrice: totalPayable,
           },
           isBuyNow ? normalizedActiveItems : undefined,

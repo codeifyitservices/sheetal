@@ -15,6 +15,7 @@ import WishlistLoginModal from "./WishlistLoginModal";
 import { buildProductHref } from "../utils/productRoutes";
 import StarRating from "../product/components/StarRating";
 import { TrendingThisWeekContent } from "../services/homepageService";
+import { getProductDisplayPrice } from "../utils/productPricing";
 
 const MIN_FOR_CAROUSEL_DESKTOP = 5;
 const MIN_FOR_CAROUSEL_MOBILE = 2;
@@ -40,7 +41,7 @@ function ProductCard({
 }: {
   product: TrendingProduct;
   isWishlisted: boolean;
-  onToggleWishlist: (productId: string) => void;
+  onToggleWishlist: (productId: string, product?: any) => void;
 }) {
   const href = buildProductHref({
     slug: product.id,
@@ -64,8 +65,18 @@ function ProductCard({
             onClick={(e) => {
               e.preventDefault();
               e.stopPropagation();
-              onToggleWishlist(product.productId);
+              onToggleWishlist(product.productId, {
+                _id: product.productId,
+                name: product.name,
+                slug: product.id,
+                image: product.image,
+                hoverImage: product.hoverImage,
+                price: product.price,
+                mrp: product.mrp,
+                mainImage: { url: product.image },
+              } as any);
             }}
+            aria-label={isWishlisted ? "Remove from wishlist" : "Add to wishlist"}
           >
             <Image
               src={
@@ -204,61 +215,24 @@ const TrendingThisWeek = ({
   const isAvailableProduct = (p: Product): boolean => {
     if (!p || !p._id || !p.slug || !p.name) return false;
     if (p.status && p.status !== "Active") return false;
-
     const hasVariantSizes = p.variants?.some(
       (v: any) => Array.isArray(v.sizes) && v.sizes.length > 0,
     );
-    const hasInStockVariant = p.variants?.some((v: any) =>
-      v.sizes?.some((s: any) => Number(s.stock || 0) > 0),
-    );
-    const isInStock = hasVariantSizes
-      ? Boolean(hasInStockVariant) && (p.stock === undefined || p.stock > 0)
-      : Number(p.stock || 0) > 0;
-
-    if (!isInStock) return false;
-
-    let minPrice = Infinity;
-    p.variants?.forEach((v: any) => {
-      v.sizes?.forEach((s: any) => {
-        const effective =
-          s.discountPrice && s.discountPrice > 0 ? s.discountPrice : s.price;
-        if (effective > 0 && effective < minPrice) {
-          minPrice = effective;
-        }
-      });
-    });
-
-    if (minPrice === Infinity && Number(p.price || 0) > 0) {
-      minPrice = Number(p.price);
+    if (hasVariantSizes) {
+      const hasVariantStock = p.variants.some((v: any) =>
+        v.sizes?.some((s: any) => Number(s.stock || 0) > 0),
+      );
+      const hasOverallStock = p.stock === undefined || Number(p.stock) > 0;
+      return hasVariantStock && hasOverallStock;
     }
-
-    return minPrice > 0 && minPrice !== Infinity;
+    return (p.stock ?? 0) > 0;
   };
 
   const formatProduct = (p: Product): TrendingProduct => {
-    let minPrice = Infinity;
-    let relatedMrp = 0;
-
-    p.variants?.forEach((v: any) => {
-      v.sizes?.forEach((s: any) => {
-        const effective =
-          s.discountPrice && s.discountPrice > 0 ? s.discountPrice : s.price;
-        if (effective > 0 && effective < minPrice) {
-          minPrice = effective;
-          relatedMrp = s.price;
-        }
-      });
-    });
-
-    if (minPrice === Infinity) {
-      minPrice = 0;
-      relatedMrp = 0;
-    }
-
-    const discountStr =
-      minPrice > 0 && relatedMrp > minPrice
-        ? `${Math.round(((relatedMrp - minPrice) / relatedMrp) * 100)}% OFF`
-        : "";
+    const priceInfo = getProductDisplayPrice(p);
+    const minPrice = priceInfo.price;
+    const relatedMrp = priceInfo.mrp;
+    const discountStr = priceInfo.discount ? `${priceInfo.discount} OFF` : "";
 
     const hasVariantSizes = p.variants?.some(
       (v: any) => Array.isArray(v.sizes) && v.sizes.length > 0,
@@ -277,8 +251,8 @@ const TrendingThisWeek = ({
       name: p.name,
       image: getProductImageUrl(p),
       hoverImage: getProductHoverImageUrl(p, getProductImageUrl(p)),
-      price: minPrice > 0 ? `₹ ${minPrice.toFixed(2)}` : "Price on Request",
-      mrp: minPrice > 0 && relatedMrp > 0 ? `₹ ${relatedMrp.toFixed(2)}` : "",
+      price: minPrice >= 0 ? `₹ ${minPrice.toFixed(2)}` : "Price on Request",
+      mrp: priceInfo.hasDiscount && relatedMrp > 0 ? `₹ ${relatedMrp.toFixed(2)}` : "",
       discount: discountStr,
       soldOut: isSoldOut,
       rating: p.averageRating || 0,
@@ -287,8 +261,8 @@ const TrendingThisWeek = ({
 
   useEffect(() => {
     const loadTrending = async () => {
-      if (propProducts && propProducts.length > 0) {
-        const available = propProducts.filter(isAvailableProduct);
+      if (content !== undefined) {
+        const available = (propProducts || []).filter(isAvailableProduct);
         setProducts(available.map(formatProduct));
         setLoading(false);
         return;
@@ -310,7 +284,7 @@ const TrendingThisWeek = ({
       }
     };
     loadTrending();
-  }, [propProducts]);
+  }, [content, propProducts]);
 
   if (loading) return null;
   if (products.length === 0) return null;
@@ -363,7 +337,7 @@ const TrendingThisWeek = ({
             <button
               onClick={scrollPrev}
               aria-label="Previous product"
-              className="absolute left-[-50px] cursor-pointer bottom-[40%] -translate-y-1/2 w-12 h-12 flex items-center justify-center opacity-0 group-hover/slider:opacity-100 transition-opacity duration-300 z-10"
+              className="absolute left-[-20px] md:left-[-50px] cursor-pointer bottom-[40%] -translate-y-1/2 w-12 h-12 hidden md:flex items-center justify-center opacity-0 group-hover/slider:opacity-100 transition-opacity duration-300 z-10"
             >
               <Image
                 src="/assets/left-image.png"
@@ -376,7 +350,7 @@ const TrendingThisWeek = ({
             <button
               onClick={scrollNext}
               aria-label="Next product"
-              className="absolute right-[-50px] cursor-pointer bottom-[40%] -translate-y-1/2 w-12 h-12 flex items-center justify-center opacity-0 group-hover/slider:opacity-100 transition-opacity duration-300 z-10"
+              className="absolute right-[-20px] md:right-[-50px] cursor-pointer bottom-[40%] -translate-y-1/2 w-12 h-12 hidden md:flex items-center justify-center opacity-0 group-hover/slider:opacity-100 transition-opacity duration-300 z-10"
             >
               <Image
                 src="/assets/right-image.png"

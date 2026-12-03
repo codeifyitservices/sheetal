@@ -18,6 +18,7 @@ import {
   fetchCategoryBySlug,
 } from "../services/categoryService";
 import { getApiImageUrl } from "../services/api";
+import { getProductDisplayPrice } from "../utils/productPricing";
 
 import { useProducts } from "../hooks/useProducts";
 import { useWishlist } from "../hooks/useWishlist";
@@ -31,17 +32,19 @@ import { ORDER_CONFIRMED_EVENT } from "../hooks/shopEvents";
 
 interface ProductListProps {
   categorySlug?: string;
+  initialCategoryId?: string;
 }
 
 const ProductListContent = ({
   categorySlug: propCategorySlug,
+  initialCategoryId,
 }: ProductListProps) => {
   const searchParams = useSearchParams();
   const router = useRouter();
   const pathname = usePathname();
   const categorySlug = propCategorySlug || searchParams.get("category");
   const subCategory = searchParams.get("subCategory");
-  const searchQuery = searchParams.get("search");
+  const searchQuery = searchParams.get("search") || searchParams.get("q");
   const fromLookbook = searchParams.get("fromLookbook") === "true";
   const lookbookCategorySlugs = (searchParams.get("categories") || "")
     .split(",")
@@ -60,9 +63,12 @@ const ProductListContent = ({
     }
   }, [pathname, categorySlug, router, searchParams]);
 
-  const [categoryId, setCategoryId] = useState<string | undefined>(undefined);
-  const [isResolvingCategory, setIsResolvingCategory] =
-    useState(!!categorySlug || lookbookCategorySlugs.length > 0);
+  const [categoryId, setCategoryId] = useState<string | undefined>(
+    initialCategoryId,
+  );
+  const [isResolvingCategory, setIsResolvingCategory] = useState(
+    !initialCategoryId && (!!categorySlug || lookbookCategorySlugs.length > 0),
+  );
   const [selectedProductSlug, setSelectedProductSlug] = useState<string | null>(
     null,
   );
@@ -157,6 +163,12 @@ const setViewMode = (mode: "grid" | "list") => {
         return;
       }
 
+      if (initialCategoryId) {
+        setCategoryId(initialCategoryId);
+        setIsResolvingCategory(false);
+        return;
+      }
+
       if (!categorySlug) {
         setCategoryId(undefined);
         setIsResolvingCategory(false);
@@ -171,19 +183,17 @@ const setViewMode = (mode: "grid" | "list") => {
         } else {
           console.warn("Category not found:", categorySlug);
           setCategoryId(undefined);
-          router.replace("/");
         }
       } catch (error) {
         console.error("Error resolving category:", error);
         setCategoryId(undefined);
-        router.replace("/");
       } finally {
         setIsResolvingCategory(false);
       }
     };
 
     resolveCategory();
-  }, [categorySlug, lookbookCategorySlugs.join(",")]);
+  }, [categorySlug, initialCategoryId, lookbookCategorySlugs.join(",")]);
 
   /* =======================
      Fetch Products
@@ -259,8 +269,13 @@ const setViewMode = (mode: "grid" | "list") => {
   };
 
   const handleFilterChange = (type: string, value: string) => {
-    const filterLabel = `${type}: ${value}`;
-    const existing = activeFilters.find((f) => f.label === filterLabel);
+    const filterLabel =
+      type === "rating"
+        ? `${value} Star${Number(value) > 1 ? "s" : ""}`
+        : `${type}: ${value}`;
+    const existing = activeFilters.find(
+      (f) => f.type === type && f.value === value,
+    );
 
     // Price is the only single-select filter (one range at a time)
     // All other types including category support multiple selections
@@ -275,7 +290,11 @@ const setViewMode = (mode: "grid" | "list") => {
       }
     } else {
       if (existing) {
-        setActiveFilters(activeFilters.filter((f) => f.label !== filterLabel));
+        setActiveFilters(
+          activeFilters.filter(
+            (f) => !(f.type === type && f.value === value),
+          ),
+        );
       } else {
         setActiveFilters([
           ...activeFilters,
@@ -302,44 +321,40 @@ const setViewMode = (mode: "grid" | "list") => {
   ======================= */
   const filteredRawProducts = applyFilters(products, activeFilters);
 
+  const inStockRawProducts = filteredRawProducts.filter((p) => {
+    if (!p || p.status !== "Active") return false;
+    const hasVariantSizes = p.variants?.some(
+      (v) => Array.isArray(v.sizes) && v.sizes.length > 0,
+    );
+    if (hasVariantSizes) {
+      const hasVariantStock = p.variants.some((v) =>
+        v.sizes?.some((s) => Number(s.stock || 0) > 0),
+      );
+      const hasOverallStock = p.stock === undefined || Number(p.stock) > 0;
+      return hasVariantStock && hasOverallStock;
+    }
+    return (p.stock ?? 0) > 0;
+  });
+
   // When navigating from a lookbook, show only discounted products
   // (i.e. at least one variant size where discountPrice < price)
   const lookbookFiltered = fromLookbook
-    ? filteredRawProducts.filter((p) =>
+    ? inStockRawProducts.filter((p) =>
         p.variants?.some((variant) =>
           variant.sizes?.some(
             (size) => size.discountPrice > 0 && size.discountPrice < size.price
           )
         )
       )
-    : filteredRawProducts;
+    : inStockRawProducts;
 
   const filteredProducts = lookbookFiltered.map((p) => {
-    let lowestPrice = Infinity;
-    let lowestMrp = Infinity;
-
-    p.variants?.forEach((variant) => {
-      variant.sizes?.forEach((size) => {
-        const currentPrice =
-          size.discountPrice && size.discountPrice > 0
-            ? size.discountPrice
-            : size.price;
-        if (currentPrice > 0 && currentPrice < lowestPrice) {
-          lowestPrice = currentPrice;
-          lowestMrp = size.price;
-        }
-      });
-    });
-
-    if (lowestPrice === Infinity) {
-      lowestPrice = 0;
-      lowestMrp = 0;
-    }
-
-    const discountPercent =
-      lowestMrp > 0 && lowestPrice < lowestMrp
-        ? Math.round(((lowestMrp - lowestPrice) / lowestMrp) * 100)
-        : 0;
+    const priceInfo = getProductDisplayPrice(p);
+    const lowestPrice = priceInfo.price;
+    const lowestMrp = priceInfo.mrp;
+    const discountPercent = priceInfo.hasDiscount
+      ? Math.round(((lowestMrp - lowestPrice) / lowestMrp) * 100)
+      : 0;
 
     const allSizes = Array.from(
       new Set(p.variants?.flatMap((v) => v.sizes?.map((s) => s.name)) || []),
@@ -373,6 +388,8 @@ const setViewMode = (mode: "grid" | "list") => {
       soldOut: p.stock <= 0,
       isWishlisted: isProductInWishlist(p._id),
       isStarred: p.isStarred || false,
+      sortOrder: p.sortOrder || 0,
+      createdAt: p.createdAt || "",
     };
   });
 
@@ -391,11 +408,18 @@ const setViewMode = (mode: "grid" | "list") => {
   } else if (sortOption === "discount_asc") {
     filteredProducts.sort((a, b) => a.discountPercent - b.discountPercent);
   } else {
-    // Default sorting (e.g., "newest"): Star priority first
+    // Default sorting (e.g., "newest" / featured): Star priority first, then custom sortOrder, then newest
     filteredProducts.sort((a, b) => {
       if (a.isStarred && !b.isStarred) return -1;
       if (!a.isStarred && b.isStarred) return 1;
-      return 0;
+
+      const orderA = a.sortOrder && a.sortOrder > 0 ? a.sortOrder : 999999999;
+      const orderB = b.sortOrder && b.sortOrder > 0 ? b.sortOrder : 999999999;
+      if (orderA !== orderB) return orderA - orderB;
+
+      const dateA = a.createdAt ? new Date(a.createdAt).getTime() : 0;
+      const dateB = b.createdAt ? new Date(b.createdAt).getTime() : 0;
+      return dateB - dateA;
     });
   }
 

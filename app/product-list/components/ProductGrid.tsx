@@ -24,17 +24,30 @@ interface Product {
 interface ProductGridProps {
   products: Product[];
   viewMode: "grid" | "list";
-  onToggleWishlist: (productId: string) => void;
+  onToggleWishlist: (productId: string, product?: any) => void;
   onQuickView: (productSlug: string) => void;
 }
 
 const ProductCard: React.FC<{
   product: Product;
   viewMode: "grid" | "list";
-  onToggleWishlist: (productId: string) => void;
+  onToggleWishlist: (productId: string, product?: any) => void;
   onQuickView: (productSlug: string) => void;
 }> = ({ product, viewMode, onToggleWishlist, onQuickView }) => {
   const productHref = buildProductHref(product);
+  const fallbackImage = "/assets/placeholder-product.jpg";
+  const [imgSrc, setImgSrc] = React.useState(product.image || fallbackImage);
+  const [hoverImgSrc, setHoverImgSrc] = React.useState(
+    product.hoverImage || product.image || fallbackImage,
+  );
+
+  React.useEffect(() => {
+    setImgSrc(product.image || fallbackImage);
+  }, [product.image]);
+
+  React.useEffect(() => {
+    setHoverImgSrc(product.hoverImage || product.image || fallbackImage);
+  }, [product.hoverImage, product.image]);
   
   return (
     <div
@@ -60,19 +73,21 @@ const ProductCard: React.FC<{
           className="block w-full h-full relative overflow-hidden rounded-lg"
         >
           <Image
-            src={product.image}
-            alt={product.name}
+            src={imgSrc}
+            alt={product.name || "Product"}
             fill
             sizes="(max-width: 640px) 50vw, (max-width: 1024px) 33vw, 25vw"
             className="object-cover transition-transform duration-700 group-hover:scale-105"
+            onError={() => setImgSrc(fallbackImage)}
           />
           <div className="absolute inset-0 opacity-0 group-hover:opacity-100 transition-opacity duration-500 overflow-hidden rounded-lg">
             <Image
-              src={product.hoverImage}
-              alt={product.name}
+              src={hoverImgSrc}
+              alt={product.name || "Product"}
               fill
               sizes="(max-width: 640px) 50vw, (max-width: 1024px) 33vw, 25vw"
               className="object-cover"
+              onError={() => setHoverImgSrc(fallbackImage)}
             />
           </div>
         </Link>
@@ -80,7 +95,8 @@ const ProductCard: React.FC<{
         <div className="absolute top-2 right-2 flex flex-col gap-3">
           <button
             className="w-8 h-8 md:w-10 md:h-10 rounded-full flex items-center justify-center group/icon cursor-pointer"
-            onClick={() => onToggleWishlist(product._id)}
+            onClick={() => onToggleWishlist(product._id, product)}
+            aria-label={product.isWishlisted ? "Remove from wishlist" : "Add to wishlist"}
           >
             <Image
               src={
@@ -147,26 +163,34 @@ const ProductCard: React.FC<{
           </div>
 
           <div className="flex flex-wrap items-center gap-1 md:gap-2 mb-2 md:mb-3">
-            {product.price > 0 ? (
-              product.mrp !== undefined && product.price !== undefined && Number(product.mrp) !== Number(product.price) ? (
+            {product.price !== undefined &&
+            product.price !== null &&
+            Number(product.price) >= 0 ? (
+              product.mrp !== undefined &&
+              product.price !== undefined &&
+              Number(product.mrp) > Number(product.price) ? (
                 <>
                   <span className="text-xs sm:text-sm md:text-base font-medium text-gray-900 whitespace-nowrap">
-                    ₹{product.price.toLocaleString("en-IN")}
+                    ₹{typeof product.price === "number" ? product.price.toFixed(2) : product.price}
                   </span>
                   <span className="text-[10px] sm:text-xs md:text-sm text-gray-400 line-through whitespace-nowrap">
-                    ₹{product.mrp.toLocaleString("en-IN")}
+                    ₹{typeof product.mrp === "number" ? product.mrp.toFixed(2) : product.mrp}
                   </span>
                   {product.discount && (
                     <span className="text-[10px] sm:text-xs md:text-sm text-[#B78D65] font-semibold whitespace-nowrap uppercase">
-                      {product.discount}
+                      [{product.discount}]
                     </span>
                   )}
                 </>
               ) : (
                 <span className="text-xs sm:text-sm md:text-base font-medium text-gray-900 whitespace-nowrap">
-                  ₹{(product.mrp || product.price).toLocaleString("en-IN")}
+                  ₹{typeof product.price === "number" ? product.price.toFixed(2) : product.price}
                 </span>
               )
+            ) : Number(product.mrp) > 0 ? (
+              <span className="text-xs sm:text-sm md:text-base font-medium text-gray-900 whitespace-nowrap">
+                ₹{typeof product.mrp === "number" ? product.mrp.toFixed(2) : product.mrp}
+              </span>
             ) : (
               <span className="text-xs sm:text-sm md:text-base font-medium text-[#683e14] whitespace-nowrap">
                 Price on Request

@@ -7,6 +7,8 @@ import StorefrontHeader from "./components/StorefrontHeader";
 import "./globals.css";
 import GlobalWidgets from "./components/GlobalWidgets";
 import JsonLd from "./components/JsonLd";
+import { FooterProvider } from "./components/FooterContext";
+import { fetchFooterDataNoStore } from "./components/footerData";
 
 const optima = localFont({
   src: [
@@ -73,15 +75,16 @@ export async function generateMetadata(): Promise<Metadata> {
     description,
     icons: {
       icon: faviconUrl,
+      apple: faviconUrl,
     },
   };
 }
 
+export const dynamic = "force-dynamic";
+
 export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
-  maximumScale: 1,
-  userScalable: false,
 };
 
 export default async function RootLayout({
@@ -90,6 +93,10 @@ export default async function RootLayout({
   children: React.ReactNode;
 }>) {
   const seoSettings = await getSeoSettings();
+  const socialLinks = Array.isArray(seoSettings?.socialMediaLinks)
+    ? seoSettings.socialMediaLinks
+    : [];
+  const initialFooterData = await fetchFooterDataNoStore(socialLinks);
   const globalSchema =
     parseSchemaString(seoSettings.schema) || buildGlobalSchema(seoSettings);
 
@@ -104,13 +111,14 @@ export default async function RootLayout({
     "/my-account",
     "/wishlist",
     "/product-list",
+    "/search",
     "/contact-us"
   ].some(path => pathname === path || pathname.startsWith(path + "/"));
 
   return (
-    <html lang="en">
+    <html lang="en" className="max-w-full overflow-x-hidden">
       <body
-        className={`${optima.variable} ${montserrat.variable} ${outfit.variable} antialiased`}
+        className={`${optima.variable} ${montserrat.variable} ${outfit.variable} antialiased max-w-full overflow-x-hidden relative min-h-screen`}
         style={
           {
             "--font-geist-sans": "var(--font-montserrat), sans-serif",
@@ -124,11 +132,13 @@ export default async function RootLayout({
           reverseOrder={false}
           containerStyle={{ zIndex: 999999 }}
         />
-        <div className="storefront-header">
-          <StorefrontHeader />
-        </div>
-        {children}
-        <GlobalWidgets />
+        <FooterProvider initialData={initialFooterData}>
+          <div className="storefront-header">
+            <StorefrontHeader />
+          </div>
+          {children}
+          <GlobalWidgets />
+        </FooterProvider>
       </body>
     </html>
   );

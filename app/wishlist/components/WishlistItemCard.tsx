@@ -10,6 +10,7 @@ interface WishlistItemCardProps {
     lowestPrice: number;
     lowestMrp: number;
     discountPercent: number;
+    totalStock?: number;
   };
   onRemove: (productId: string) => void;
   onMoveToCart: (product: Product) => void;
@@ -23,12 +24,47 @@ const WishlistItemCard: React.FC<WishlistItemCardProps> = ({
   isMovingToCart = false,
 }) => {
   const productHref = buildProductHref(product);
-  const similarHref = buildProductHref(product, { scroll: "similar" });
+  const fallbackImage = "/assets/placeholder-product.jpg";
+  const resolvedMainImage =
+    product.mainImage?.url ||
+    (typeof (product as any).image === "string" ? (product as any).image : null) ||
+    fallbackImage;
+  const resolvedHoverImage =
+    product.hoverImage?.url ||
+    (typeof (product as any).hoverImage === "string" ? (product as any).hoverImage : null) ||
+    resolvedMainImage;
+
+  const [imgSrc, setImgSrc] = React.useState(resolvedMainImage);
+  const [hoverImgSrc, setHoverImgSrc] = React.useState(resolvedHoverImage);
+
+  React.useEffect(() => {
+    setImgSrc(
+      product.mainImage?.url ||
+      (typeof (product as any).image === "string" ? (product as any).image : null) ||
+      fallbackImage,
+    );
+  }, [product.mainImage?.url, (product as any).image]);
+
+  React.useEffect(() => {
+    setHoverImgSrc(
+      product.hoverImage?.url ||
+      (typeof (product as any).hoverImage === "string" ? (product as any).hoverImage : null) ||
+      product.mainImage?.url ||
+      (typeof (product as any).image === "string" ? (product as any).image : null) ||
+      fallbackImage,
+    );
+  }, [product.hoverImage?.url, (product as any).hoverImage, product.mainImage?.url, (product as any).image]);
+
+  const effectiveStock =
+    typeof product.totalStock === "number"
+      ? product.totalStock
+      : (Number(product.stock) || 0);
+  const isOutOfStock = effectiveStock < 1;
 
   return (
     <div className="group p-2 flex flex-col">
       <div className="relative overflow-hidden bg-[#f7f7f7] rounded-lg">
-        {product.stock < 1 && (
+        {isOutOfStock && (
           <div className="absolute -top-1 left-0 z-20">
             <span className="bg-red-600 text-white text-[10px] px-2 py-1 uppercase font-bold tracking-wider rounded-br-lg">
               SOLD OUT
@@ -48,24 +84,22 @@ const WishlistItemCard: React.FC<WishlistItemCardProps> = ({
           className="block aspect-[3/4] relative"
         >
           <Image
-            src={product.mainImage?.url || "/assets/placeholder-product.jpg"}
-            alt={product.name}
+            src={imgSrc}
+            alt={product.name || "Product"}
             fill
             sizes="(max-width: 640px) 50vw, (max-width: 1024px) 33vw, 20vw"
             className="object-cover transition-transform duration-700 group-hover:scale-105"
+            onError={() => setImgSrc(fallbackImage)}
           />
           <div className="absolute inset-0 opacity-0 group-hover:opacity-100 transition-opacity duration-500 overflow-hidden rounded-lg">
-            {product.hoverImage?.url && (
-              <Image
-                src={
-                  product.hoverImage.url || "/assets/placeholder-product.jpg"
-                }
-                alt={product.name}
-                fill
-                sizes="(max-width: 640px) 50vw, (max-width: 1024px) 33vw, 20vw"
-                className="object-cover"
-              />
-            )}
+            <Image
+              src={hoverImgSrc}
+              alt={product.name || "Product"}
+              fill
+              sizes="(max-width: 640px) 50vw, (max-width: 1024px) 33vw, 20vw"
+              className="object-cover"
+              onError={() => setHoverImgSrc(fallbackImage)}
+            />
           </div>
         </Link>
       </div>
@@ -79,7 +113,7 @@ const WishlistItemCard: React.FC<WishlistItemCardProps> = ({
           </Link>
         </h6>
         <div className="flex items-baseline gap-2 mb-4 font-medium">
-          {product.lowestPrice > 0 ? (
+          {product.lowestPrice >= 0 ? (
             <>
               <span className="text-[16px] text-[#281b00]">
                 &#8377; {product.lowestPrice.toLocaleString()}
@@ -102,7 +136,7 @@ const WishlistItemCard: React.FC<WishlistItemCardProps> = ({
           )}
         </div>
         <div className="mt-auto">
-          {product.stock > 0 && product.lowestPrice > 0 ? (
+          {!isOutOfStock && product.lowestPrice >= 0 ? (
             <button
               disabled={isMovingToCart}
               onClick={() => onMoveToCart(product)}
@@ -112,10 +146,10 @@ const WishlistItemCard: React.FC<WishlistItemCardProps> = ({
             </button>
           ) : (
             <Link
-              href={similarHref}
-              className="cursor-pointer inline-block text-left text-[12px] border-b border-black text-black font-normal py-2 pr-6 uppercase transition-all duration-500 hover:text-red-600 hover:tracking-[1px]"
+              href={productHref}
+              className="cursor-pointer inline-block text-left text-[12px] border-b border-black text-black font-normal py-2 pr-6 uppercase transition-all duration-500 hover:text-[#bd9951] hover:tracking-[1px]"
             >
-              Show Similar
+              View Details
             </Link>
           )}
         </div>

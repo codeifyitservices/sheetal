@@ -142,7 +142,7 @@ const ProductInfo: React.FC<ProductInfoProps> = ({
     ? Number(product.selectedDiscount)
     : 0;
 
-  const isUnavailable = isOutOfStock || priceToDisplay <= 0;
+  const isUnavailable = isOutOfStock || priceToDisplay < 0;
 
   const showStockLimitToast = (count: number) => {
     if (onQuantityLimitReached) {
@@ -185,7 +185,7 @@ const ProductInfo: React.FC<ProductInfoProps> = ({
 
       <div className="mb-5">
         <div className="flex flex-wrap items-end gap-2 md:gap-3">
-          {priceToDisplay <= 0 ? (
+          {priceToDisplay < 0 ? (
             <span className="text-[20px] md:text-[22px] font-medium text-[#683e14]">
               Price on Request
             </span>
@@ -208,21 +208,17 @@ const ProductInfo: React.FC<ProductInfoProps> = ({
           )}
         </div>
         <p className="text-[13px] text-gray-500 mt-1">
-          {priceToDisplay <= 0 ? "Please enquire for pricing details." : "Inclusive of all taxes."}
+          {priceToDisplay < 0 ? "Please enquire for pricing details." : "Inclusive of all taxes."}
         </p>
       </div>
 
       <div className="mb-5">
         <span
           className={`inline-block text-xs px-2 py-1 text-[15px] rounded ${
-            isUnavailable ? "text-red-700 bg-red-50" : "text-green-700 bg-green-50"
+            isOutOfStock ? "text-red-700 bg-red-50" : "text-green-700 bg-green-50"
           }`}
         >
-          {priceToDisplay <= 0
-            ? "Unavailable"
-            : isOutOfStock
-              ? "Out of Stock"
-              : "In Stock"}
+          {isOutOfStock ? "Out of Stock" : "In Stock"}
         </span>
       </div>
 
@@ -257,9 +253,23 @@ const ProductInfo: React.FC<ProductInfoProps> = ({
       <div className="mb-5">
         <div className="flex justify-between items-center mb-2">
           <label className="block text-[17px] font-medium text-black">
-            Select Size:
+            {Array.isArray(product.allSizes) &&
+            product.allSizes.length > 0 &&
+            product.allSizes.every((s) => {
+              const canonical = canonicalizeSizeName(s.name);
+              return canonical === "Free Size" || canonical === "One Size";
+            })
+              ? "Size:"
+              : "Select Size:"}
           </label>
-          {hasSizeChart && (
+          {hasSizeChart && !(
+            Array.isArray(product.allSizes) &&
+            product.allSizes.length > 0 &&
+            product.allSizes.every((s) => {
+              const canonical = canonicalizeSizeName(s.name);
+              return canonical === "Free Size" || canonical === "One Size";
+            })
+          ) && (
             <button
               onClick={onSizeChartOpen}
               className="flex items-center text-sm text-red-500 font-semibold hover:underline cursor-pointer"
@@ -283,23 +293,31 @@ const ProductInfo: React.FC<ProductInfoProps> = ({
                   size.name,
                 );
 
-              const actualStock =
+              const currentVariantSize =
                 isAvailableForSelectedColor && selectedVariantSizes.length > 0
                   ? selectedVariantSizes.find(
                       (s) =>
                         canonicalizeSizeName(s.name) ===
                         canonicalizeSizeName(size.name),
-                    )?.stock
+                    )
                   : undefined;
 
-              const isSoldOut = actualStock !== undefined && actualStock <= 0;
-              const isDisabled = !isAvailableForSelectedColor;
+              const actualStock = currentVariantSize?.stock;
+
+              // Size has stock in at least one variant of the product
+              const hasStockAcrossVariants = Boolean(size.available);
+
+              // Determine whether the size is out of stock for the current variant
+              const isSizeOutOfStock =
+                actualStock !== undefined
+                  ? actualStock <= 0
+                  : !hasStockAcrossVariants;
+              const isSelected = selectedSize === size.name;
 
               return (
                 <div key={size.name} className="flex flex-col items-center">
                   <button
                     type="button"
-                    disabled={isDisabled}
                     onClick={() => setSelectedSize(size.name)}
                     className={`
                       ${
@@ -307,20 +325,21 @@ const ProductInfo: React.FC<ProductInfoProps> = ({
                           ? "px-3 py-2 rounded-md"
                           : "w-9 h-9 md:w-10 md:h-10 rounded-full"
                       }
-                      flex items-center justify-center border text-xs md:text-sm font-medium transition-colors relative
-                      ${isDisabled ? "bg-gray-100 text-gray-400 cursor-not-allowed" : ""}
+                      flex items-center justify-center border text-xs md:text-sm font-medium transition-colors relative cursor-pointer
                       ${
-                        selectedSize === size.name && !isDisabled
-                          ? "border-[#bd9951] text-[#bd9951]"
-                          : "border-gray-300 text-gray-700 hover:border-[#bd9951] cursor-pointer"
+                        isSelected
+                          ? "border-[#bd9951] text-[#bd9951] font-semibold ring-1 ring-[#bd9951]"
+                          : isSizeOutOfStock
+                            ? "border-gray-200 text-gray-400 bg-gray-50 hover:border-gray-400"
+                            : "border-gray-300 text-gray-700 hover:border-[#bd9951]"
                       }
                     `}
                   >
                     {size.name}
-                    {(isDisabled || isSoldOut) && (
+                    {isSizeOutOfStock && (
                       <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
                         <div
-                          className={`w-full h-px bg-gray-400 transform ${size.name === "One Size" || size.name === "Free Size" ? "rotate-25" : "rotate-45"}`}
+                          className={`w-full h-px ${isSelected ? "bg-[#bd9951]" : "bg-gray-400"} transform ${size.name === "One Size" || size.name === "Free Size" ? "rotate-25" : "rotate-45"}`}
                         />
                       </div>
                     )}
@@ -399,7 +418,7 @@ const ProductInfo: React.FC<ProductInfoProps> = ({
 
       <div className="fixed bottom-0 left-0 w-full bg-white z-[100] border-t border-gray-200 px-3 py-2 lg:hidden flex gap-2 items-center shadow-[0_-4px_6px_-1px_rgba(0,0,0,0.1)]">
         <div className="flex flex-col shrink-0">
-          {priceToDisplay <= 0 ? (
+          {priceToDisplay < 0 ? (
             <span className="text-sm font-bold text-[#683e14] leading-tight">
               Price on Request
             </span>
@@ -589,10 +608,10 @@ const ProductInfo: React.FC<ProductInfoProps> = ({
           <p className="mt-2 text-xs md:text-sm">
             For more details please read{" "}
             <Link
-              href="/return-and-cancellation-policy"
+              href="/return-exchange-policy"
               className="text-gray-900 underline hover:text-black"
             >
-              Return and Cancellation Policy
+              Return & Exchange Policy
             </Link>
             .
           </p>

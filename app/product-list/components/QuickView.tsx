@@ -21,11 +21,13 @@ import Image from "next/image";
 import { useWishlist } from "../../hooks/useWishlist";
 import toast from "react-hot-toast";
 import WishlistLoginModal from "../../components/WishlistLoginModal";
+import { getProductDisplayPrice } from "../../utils/productPricing";
 
 import { useCart } from "../../hooks/useCart";
 import { redirectToLogin } from "../../utils/authRedirect";
 import { ORDER_CONFIRMED_EVENT } from "../../hooks/shopEvents";
 import { buildProductHref } from "../../utils/productRoutes";
+import { canonicalizeSizeName } from "../../utils/sizeUtils";
 
 const getStockLimitMessage = (count: number) =>
   `This item only has ${count} left.`;
@@ -240,12 +242,16 @@ const QuickView: React.FC<QuickViewProps> = ({ productSlug, onClose }) => {
           );
 
           if (selectedSizeInfo) {
-            price =
-              selectedSizeInfo.discountPrice &&
-              selectedSizeInfo.discountPrice > 0
-                ? selectedSizeInfo.discountPrice
-                : selectedSizeInfo.price;
-            originalPrice = selectedSizeInfo.price;
+            const regPrice = Number(selectedSizeInfo.price) || 0;
+            const discPrice = Number(selectedSizeInfo.discountPrice);
+            const hasDiscount =
+              selectedSizeInfo.discountPrice !== undefined &&
+              selectedSizeInfo.discountPrice !== null &&
+              !isNaN(discPrice) &&
+              discPrice < regPrice;
+
+            price = hasDiscount ? discPrice : regPrice;
+            originalPrice = regPrice;
 
             if (originalPrice > 0 && price < originalPrice) {
               discount = Math.round(
@@ -255,28 +261,11 @@ const QuickView: React.FC<QuickViewProps> = ({ productSlug, onClose }) => {
           }
         }
       } else if (product) {
-        // Fallback to lowest overall price if no selection yet, similar to initial rendering
-        let minPrice = Infinity;
-        let minMrp = Infinity;
-
-        product.variants.forEach((variant) => {
-          variant.sizes.forEach((size) => {
-            const variantPrice =
-              size.discountPrice && size.discountPrice > 0
-                ? size.discountPrice
-                : size.price;
-            if (variantPrice < minPrice) {
-              minPrice = variantPrice;
-              minMrp = size.price;
-            }
-          });
-        });
-        price = minPrice === Infinity ? 0 : minPrice;
-        originalPrice = minMrp === Infinity ? 0 : minMrp;
-        if (originalPrice > 0 && price < originalPrice) {
-          discount = Math.round(
-            ((originalPrice - price) / originalPrice) * 100,
-          );
+        const priceInfo = getProductDisplayPrice(product);
+        price = priceInfo.price;
+        originalPrice = priceInfo.mrp;
+        if (priceInfo.hasDiscount) {
+          discount = parseInt(priceInfo.discount) || 0;
         }
       }
 
@@ -373,9 +362,6 @@ const QuickView: React.FC<QuickViewProps> = ({ productSlug, onClose }) => {
       typeof window !== "undefined" ? localStorage.getItem("token") : null;
     if (rawToken && isTokenExpired(rawToken)) {
       logout();
-      redirectToLogin(router);
-      onClose();
-      return;
     }
 
     if (product) {
@@ -468,10 +454,6 @@ const QuickView: React.FC<QuickViewProps> = ({ productSlug, onClose }) => {
     }
   }, [galleryImages, selectedImage]);
 
-  if (!productSlug) {
-    return null;
-  }
-
   const { allUniqueColors, allSizesForDisplay, colorToAvailableSizesMap } =
     React.useMemo(() => {
       const colors: { name: string; image: string }[] = [];
@@ -556,8 +538,12 @@ const QuickView: React.FC<QuickViewProps> = ({ productSlug, onClose }) => {
 
   const handleToggleWishlist = React.useCallback(() => {
     if (!product) return;
-    toggleProductInWishlist(product._id);
+    toggleProductInWishlist(product._id, product);
   }, [product, toggleProductInWishlist]);
+
+  if (!productSlug) {
+    return null;
+  }
 
   return (
     <div
@@ -675,7 +661,13 @@ const QuickView: React.FC<QuickViewProps> = ({ productSlug, onClose }) => {
                 {hasSizes && (
                   <div>
                     <label className="block text-sm font-semibold text-gray-800 mb-2">
-                      Select Size:
+                      {allSizesForDisplay.length > 0 &&
+                      allSizesForDisplay.every((name) => {
+                        const canonical = canonicalizeSizeName(name);
+                        return canonical === "Free Size" || canonical === "One Size";
+                      })
+                        ? "Size:"
+                        : "Select Size:"}
                     </label>
                     <div className="flex flex-wrap gap-3">
                       {allSizesForDisplay.map((sizeName) => {

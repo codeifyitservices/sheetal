@@ -7,6 +7,7 @@ import { useRouter } from "next/navigation";
 import {
   getMyOrders,
   cancelOrder,
+  cancelOrderItem,
   requestOrderReturn,
 } from "../../services/orderService";
 import { addReview } from "../../services/productService";
@@ -35,6 +36,7 @@ interface RawOrderItem {
   price: number;
   quantity: number;
   isReviewed?: boolean;
+  itemStatus?: OrderStatus;
   variant?: {
     size?: string;
     color?: string;
@@ -50,6 +52,7 @@ interface RawOrder {
   totalPrice: number;
   itemsPrice: number;
   shippingPrice: number;
+  platformFee?: number;
   taxPrice: number;
   paymentInfo: {
     id?: string;
@@ -113,6 +116,7 @@ interface UIOrderItem {
   price: number;
   quantity: number;
   isReviewed: boolean;
+  status: OrderStatus;
 }
 
 // ─── Backend → UI normaliser ─────────────────────────────────────────────────
@@ -149,6 +153,7 @@ const normaliseOrder = (raw: RawOrder): UIOrder => ({
     price: item.price,
     quantity: item.quantity,
     isReviewed: !!item.isReviewed,
+    status: normalizeOrderStatus(item.itemStatus || raw.orderStatus),
   })),
 });
 
@@ -407,8 +412,8 @@ const TrackModal = ({
   );
 };
 
-/** Cancel Order confirmation modal */
-const CancelModal = ({
+/** Cancel Entire Order confirmation modal */
+const CancelOrderModal = ({
   order,
   onClose,
   onSuccess,
@@ -434,14 +439,14 @@ const CancelModal = ({
   };
 
   return (
-    <ModalShell title="Cancel Order" onClose={onClose}>
+    <ModalShell title="Cancel Entire Order" onClose={onClose}>
       <p className="text-sm text-gray-600 mb-2">
-        Are you sure you want to cancel order{" "}
+        Are you sure you want to cancel the entire order{" "}
         <span className="font-semibold text-gray-900">#{order.orderId}</span>?
       </p>
       <p className="text-xs text-gray-400 mb-6 leading-relaxed">
-        Your request will be registered. Our customer support team will contact
-        you shortly. Thank you for shopping with us.
+        All items in this order will be cancelled. Your request will be registered,
+        and our customer support team will contact you shortly if needed.
       </p>
       <div className="flex gap-3">
         <button
@@ -462,7 +467,96 @@ const CancelModal = ({
               Cancelling...
             </>
           ) : (
-            "Yes, Cancel"
+            "Yes, Cancel Order"
+          )}
+        </button>
+      </div>
+    </ModalShell>
+  );
+};
+
+/** Cancel Item confirmation modal */
+const CancelItemModal = ({
+  order,
+  item,
+  onClose,
+  onSuccess,
+}: {
+  order: UIOrder;
+  item: UIOrderItem;
+  onClose: () => void;
+  onSuccess: (orderId: string, itemId: string) => void;
+}) => {
+  const [loading, setLoading] = useState(false);
+
+  const handleConfirmCancel = async () => {
+    try {
+      setLoading(true);
+      await cancelOrderItem(order.id, item.id);
+      toast.success("Item cancelled successfully");
+      onSuccess(order.id, item.id);
+      onClose();
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to cancel item");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <ModalShell title="Cancel Item" onClose={onClose}>
+      <div className="flex gap-3 mb-4 pb-3 border-b border-gray-100">
+        <div className="w-14 h-16 bg-[#fce4ec] rounded-lg overflow-hidden shrink-0 relative">
+          <Image
+            src={item.image}
+            alt={item.name}
+            fill
+            className="object-cover"
+            onError={(e) => {
+              (e.target as HTMLImageElement).src =
+                "/assets/images/product-placeholder.webp";
+            }}
+          />
+        </div>
+        <div className="flex-1 min-w-0">
+          <p className="text-sm font-semibold text-gray-900 leading-snug line-clamp-2">
+            {item.name}
+          </p>
+          <p className="text-xs text-gray-500 mt-1">
+            Color: {item.color} | Size: {item.size}
+          </p>
+          <p className="text-xs text-gray-600 mt-0.5">
+            Qty: {item.quantity} · ₹{(item.price * item.quantity).toLocaleString("en-IN")}
+          </p>
+        </div>
+      </div>
+      <p className="text-sm text-gray-600 mb-2">
+        Are you sure you want to cancel this item from order{" "}
+        <span className="font-semibold text-gray-900">#{order.orderId}</span>?
+      </p>
+      <p className="text-xs text-gray-400 mb-6 leading-relaxed">
+        Only this item will be cancelled. The remaining items in your order will not be affected and will be processed normally.
+      </p>
+      <div className="flex gap-3">
+        <button
+          onClick={onClose}
+          disabled={loading}
+          className="flex-1 py-2.5 rounded-lg border border-gray-200 text-sm font-medium text-gray-600 hover:bg-gray-50 transition cursor-pointer disabled:opacity-50"
+        >
+          Keep Item
+        </button>
+        <button
+          onClick={handleConfirmCancel}
+          disabled={loading}
+          className="flex-1 py-2.5 rounded-lg bg-red-600 text-white text-sm font-semibold hover:bg-red-700 transition cursor-pointer disabled:opacity-50 flex items-center justify-center gap-2"
+        >
+          {loading ? (
+            <>
+              <span className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
+              Cancelling...
+            </>
+          ) : (
+            "Yes, Cancel Item"
           )}
         </button>
       </div>
@@ -770,15 +864,19 @@ const ReviewModal = ({
 interface OrderCardProps {
   order: UIOrder;
   onTrack: () => void;
-  onCancel: () => void;
+  onCancelEntireOrder: () => void;
+  onCancelItem: (item: UIOrderItem) => void;
   onReturn: (order: UIOrder, item: UIOrderItem) => void;
   onReview: (item: UIOrderItem) => void;
   onBuyAgain: (item: UIOrderItem) => void;
 }
 
 /** Inline delivery status line shown per item, matching the reference image */
-const DeliveryLine = ({ order }: { order: UIOrder }) => {
-  if (order.status === "Delivered") {
+const DeliveryLine = ({ order, item }: { order: UIOrder; item: UIOrderItem }) => {
+  const effectiveStatus: OrderStatus =
+    order.status === "Cancelled" ? "Cancelled" : item.status || order.status;
+
+  if (effectiveStatus === "Delivered") {
     return (
       <div className="flex items-center gap-2 text-sm mb-3">
         {/* Box icon */}
@@ -796,10 +894,10 @@ const DeliveryLine = ({ order }: { order: UIOrder }) => {
   }
 
   if (
-    order.status === "Cancelled" ||
-    order.status === "Returned" ||
-    order.status === "Exchanged" ||
-    order.status === "Return Requested"
+    effectiveStatus === "Cancelled" ||
+    effectiveStatus === "Returned" ||
+    effectiveStatus === "Exchanged" ||
+    effectiveStatus === "Return Requested"
   ) {
     return (
       <div className="flex items-center gap-2 text-sm mb-3">
@@ -809,7 +907,7 @@ const DeliveryLine = ({ order }: { order: UIOrder }) => {
           <line x1="9" y1="12" x2="15" y2="12" />
         </svg>
         <span className="text-red-500 font-medium">
-          Order {STATUS_CONFIG[order.status].label}
+          {effectiveStatus === "Cancelled" ? "Cancelled" : `Order ${STATUS_CONFIG[effectiveStatus].label}`}
         </span>
       </div>
     );
@@ -818,7 +916,7 @@ const DeliveryLine = ({ order }: { order: UIOrder }) => {
   // Processing or Shipped — show "Delivery expected by ..."
   const expectedDate = order.deliveredAt
     ? fmtDelivery(order.deliveredAt)
-    : order.status === "Shipped"
+    : effectiveStatus === "Shipped"
       ? "in transit"
       : "soon";
 
@@ -826,7 +924,7 @@ const DeliveryLine = ({ order }: { order: UIOrder }) => {
     <div className="flex items-center gap-2 text-sm mb-3">
       {/* Box icon */}
       <svg width="36" height="36" viewBox="0 0 512 512" className="shrink-0" fill="#16a34a">
-        <path d="m506.8125 95.679688-172-94.445313c-2.996094-1.644531-6.628906-1.644531-9.625 0l-64.679688 35.515625c-1.460937.40625-2.824218 1.152344-3.980468 2.183594l-103.339844 56.746094c-3.199219 1.757812-5.1875 5.117187-5.1875 8.765624v20.445313h-115.375c-5.523438 0-10 4.480469-10 10 0 5.523437 4.476562 10 10 10h115.375v36h-57.332031c-5.523438 0-10 4.480469-10 10 0 5.523437 4.476562 10 10 10h57.332031v52h-84c-5.523438 0-10 4.480469-10 10 0 5.523437 4.476562 10 10 10h84v20.449219c0 3.648437 1.988281 7.007812 5.1875 8.765625l172 94.445312c1.5.824219 3.15625 1.234375 4.8125 1.234375s3.3125-.410156 4.8125-1.234375l172-94.445312c3.199219-1.757813 5.1875-5.117188 5.1875-8.765625v-44.78125c0-5.519532-4.476562-10-10-10s-10 4.480468-10 10v38.863281l-152 83.464844v-166.078125l48.339844-26.542969v42.125c0 3.539063 1.867187 6.8125 4.910156 8.609375 1.566406.925781 3.328125 1.390625 5.089844 1.390625 1.65625 0 3.316406-.410156 4.820312-1.238281l36.859375-20.285156c3.191407-1.757813 5.175781-5.113282 5.175781-8.761719v-53.058594l46.804688-25.699219v47.210938c0 5.523437 4.476562 10 10 10s10-4.476563 10-10v-64.113282c0-3.648437-1.988281-7.007812-5.1875-8.765624zm-186.8125 275.207031-152-83.464844v-166.074219l152 83.460938zm10-183.402344-151.222656-83.039063 47.527344-26.097656 151.226562 83.039063zm68.308594-37.507813-151.226563-83.039062 16.394531-9 151.222657 83.039062zm26.886718 44.21875-16.855468 9.277344v-36.1875l16.855468-9.257812zm10.28125-64.628906-151.222656-83.039062 45.746094-25.117188 151.222656 83.035156zm0 0" />
+        <path d="m506.8125 95.679688-172-94.445313c-2.996094-1.644531-6.628906-1.644531-9.625 0l-64.679688 35.515625c-1.460937.40625-2.824218 1.152344-3.980468 2.183594l-103.339844 56.746094c-3.199219 1.757812-5.1875 5.117187-5.1875 8.765624v20.445313h-115.375c-5.523438 0-10 4.480469-10 10 0 5.523437 4.476562 10 10 10h115.375v36h-57.332031c-5.523438 0-10 4.480469-10 10 0 5.523437 4.476562 10 10 10h57.332031v52h-84c-5.523438 0-10 4.480469-10 10 0 5.523437 4.476562 10 10 10h84v20.449219c0 3.648437 1.988281 7.007812 5.1875 8.765625l172 94.445312c1.5.824219 3.15625 1.234375 4.8125 1.234375s3.3125-.410156 4.8125-1.234375l172-94.445312c3.199219-1.757813 5.1875-5.117188 5.1875-8.765625v-44.78125c0-5.519532-4.476562-10-10-10s-10 4.480468-10 10v38.863281l-152 83.464844v-166.078125l48.339844-26.542969v42.125c0 3.539063 1.867187 6.8125 4.910156 8.609375 1.566406.925781 3.328125 1.390625 5.089844 1.390625 1.65625 0 3.316406-.410156 4.820312-1.238281l36.859375-20.285156c3.191407-1.757813 5.175781-5.113282 5.175781-8.761719v-53.058594l46.804688-25.699219v47.210938c0 5.523437 4.476562 10 10 10s10-4.476563 10-10v-64.113282c0-3.648437-1.988281-7.007812-5.1875-8.765624zm-186.8125 275.207031-152-83.464844v-166.074219l152 83.460938zm10-183.402344-151.222656-83.039063 47.527344-26.097656 151.222656 83.039063zm68.308594-37.507813-151.226563-83.039062 16.394531-9 151.222657 83.039062zm26.886718 44.21875-16.855468 9.277344v-36.1875l16.855468-9.257812zm10.28125-64.628906-151.222656-83.039062 45.746094-25.117188 151.222656 83.035156zm0 0" />
       </svg>
       <span className="text-gray-700">
         Delivery expected by{" "}
@@ -839,44 +937,125 @@ const DeliveryLine = ({ order }: { order: UIOrder }) => {
 const OrderCard = ({
   order,
   onTrack,
-  onCancel,
+  onCancelEntireOrder,
+  onCancelItem,
   onReturn,
   onReview,
   onBuyAgain,
-}: OrderCardProps) => (
-  <div className="border border-gray-400 bg-transparent mb-6 overflow-hidden rounded-md p-6">
-    {/* ── Order ID strip ── */}
-    <div className="flex justify-end items-center px-0 py-1.5 mb-1">
-      <p className="text-xs text-gray-500">
-        <span className="font-semibold text-gray-700">Order ID #</span>{" "}
-        {order.id}
-      </p>
-    </div>
+}: OrderCardProps) => {
+  const cancellableItems = order.items.filter((item) => {
+    const itemStatus: OrderStatus =
+      order.status === "Cancelled" ? "Cancelled" : item.status || order.status;
+    return itemStatus === "Processing" || itemStatus === "Shipped";
+  });
+  const canCancelEntireOrder =
+    order.status !== "Cancelled" &&
+    order.status !== "Delivered" &&
+    order.status !== "Returned" &&
+    cancellableItems.length > 0;
+
+  const isDelivered =
+    (order.status === "Delivered" && order.items.some((it) => it.status !== "Cancelled")) ||
+    order.items.some((it) => {
+      const itemStatus: OrderStatus =
+        order.status === "Cancelled" ? "Cancelled" : it.status || order.status;
+      return itemStatus === "Delivered";
+    });
+
+  return (
+    <div className="border border-gray-400 bg-transparent mb-6 overflow-hidden rounded-md p-6">
+      {/* ── Order ID strip & Main Cancel Order button / Download Invoice ── */}
+      <div className="flex flex-wrap justify-between items-center px-0 py-1.5 mb-2 gap-2">
+        <p className="text-xs text-gray-500">
+          <span className="font-semibold text-gray-700">Order ID #</span>{" "}
+          {order.id}
+        </p>
+        <div className="flex items-center gap-2">
+          {isDelivered && (
+            <a
+              href={`/checkout/download-invoice?orderId=${encodeURIComponent(order.id)}&auto=true`}
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={(e) => {
+                e.stopPropagation();
+                const url = `/checkout/download-invoice?orderId=${encodeURIComponent(order.id)}&auto=true`;
+                try {
+                  const win = window.open(url, "_blank", "noopener,noreferrer");
+                  if (!win || win.closed || typeof win.closed === "undefined") {
+                    window.location.href = url;
+                  }
+                  e.preventDefault();
+                } catch {
+                  window.location.href = url;
+                  e.preventDefault();
+                }
+              }}
+              className="text-xs font-semibold text-gray-800 hover:text-black border border-gray-300 hover:border-gray-900 rounded-lg px-3 py-1.5 transition flex items-center gap-1.5 bg-white shadow-sm cursor-pointer"
+            >
+              <svg
+                width="13"
+                height="13"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                <polyline points="7 10 12 15 17 10" />
+                <line x1="12" y1="15" x2="12" y2="3" />
+              </svg>
+              Download Invoice
+            </a>
+          )}
+          {canCancelEntireOrder && (
+            <button
+              onClick={onCancelEntireOrder}
+              className="text-xs font-semibold text-red-600 hover:text-white hover:bg-red-600 border border-red-300 hover:border-red-600 rounded px-2.5 py-1 transition cursor-pointer"
+            >
+              {order.items.length > 1 ? "Cancel Entire Order" : "Cancel Order"}
+            </button>
+          )}
+        </div>
+      </div>
 
     {/* ── Per-item blocks ── */}
-    {order.items.map((item, idx) => (
-      <div
-        key={item.id}
-        className={`pt-3 pb-2 ${idx < order.items.length - 1 ? "border-b border-gray-100 mb-3" : ""}`}
-      >
-        {(() => {
-          const productHref = item.productId
-            ? buildProductHref({ _id: item.productId })
-            : null;
+    {order.items.map((item, idx) => {
+      const itemEffectiveStatus: OrderStatus =
+        order.status === "Cancelled" ? "Cancelled" : item.status || order.status;
+      const productHref = item.productId
+        ? buildProductHref({ _id: item.productId })
+        : null;
 
-          return (
-            <>
-        {/* Delivery status line */}
-        <DeliveryLine order={order} />
+      return (
+        <div
+          key={item.id}
+          className={`pt-3 pb-2 ${idx < order.items.length - 1 ? "border-b border-gray-100 mb-3" : ""}`}
+        >
+          {/* Delivery status line */}
+          <DeliveryLine order={order} item={item} />
 
-        {/* ── Item card: white bg, rounded border ── */}
-        <div className="rounded-xl border border-gray-200 overflow-hidden">
-          {/* Top row: thumbnail + info + chevron */}
-          <div className="flex items-center gap-3 p-3 relative">
-            {/* Thumbnail — soft pink bg matching reference */}
-            <div className="w-[68px] h-[80px] shrink-0 relative overflow-hidden rounded-lg bg-[#fce4ec]">
-              {productHref ? (
-                <Link href={productHref} className="block h-full w-full">
+          {/* ── Item card: white bg, rounded border ── */}
+          <div className="rounded-xl border border-gray-200 overflow-hidden">
+            {/* Top row: thumbnail + info + chevron */}
+            <div className="flex items-center gap-3 p-3 relative">
+              {/* Thumbnail — soft pink bg matching reference */}
+              <div className="w-[68px] h-[80px] shrink-0 relative overflow-hidden rounded-lg bg-[#fce4ec]">
+                {productHref ? (
+                  <Link href={productHref} className="block h-full w-full">
+                    <Image
+                      src={item.image}
+                      alt={item.name}
+                      fill
+                      className="object-cover"
+                      onError={(e) => {
+                        (e.target as HTMLImageElement).src =
+                          "/assets/images/product-placeholder.webp";
+                      }}
+                    />
+                  </Link>
+                ) : (
                   <Image
                     src={item.image}
                     alt={item.name}
@@ -887,124 +1066,144 @@ const OrderCard = ({
                         "/assets/images/product-placeholder.webp";
                     }}
                   />
-                </Link>
-              ) : (
-                <Image
-                  src={item.image}
-                  alt={item.name}
-                  fill
-                  className="object-cover"
-                  onError={(e) => {
-                    (e.target as HTMLImageElement).src =
-                      "/assets/images/product-placeholder.webp";
-                  }}
-                />
-              )}
-            </div>
+                )}
+              </div>
 
-            {/* Info */}
-            <div className="flex-1 min-w-0 pr-6">
-              {productHref ? (
-                <Link
-                  href={productHref}
-                  className="text-sm text-gray-900 line-clamp-2 leading-snug hover:text-[#bd9951] transition-colors"
-                >
-                  {item.name}
-                </Link>
-              ) : (
-                <p className="text-sm text-gray-900 line-clamp-2 leading-snug">
-                  {item.name}
+              {/* Info */}
+              <div className="flex-1 min-w-0 pr-6">
+                {productHref ? (
+                  <Link
+                    href={productHref}
+                    className="text-sm text-gray-900 line-clamp-2 leading-snug hover:text-[#bd9951] transition-colors"
+                  >
+                    {item.name}
+                  </Link>
+                ) : (
+                  <p className="text-sm text-gray-900 line-clamp-2 leading-snug">
+                    {item.name}
+                  </p>
+                )}
+                <p className="text-xs text-gray-600 mt-1">
+                  <span className="font-semibold text-gray-900">Color:</span>{" "}
+                  {item.color}
+                  {" | "}
+                  <span className="font-semibold text-gray-900">Size:</span>{" "}
+                  {item.size}
                 </p>
-              )}
-              <p className="text-xs text-gray-600 mt-1">
-                <span className="font-semibold text-gray-900">Color:</span>{" "}
-                {item.color}
-                {" | "}
-                <span className="font-semibold text-gray-900">Size:</span>{" "}
-                {item.size}
-              </p>
-            </div>
+              </div>
 
-            {/* Chevron */}
-            <Link
-              href={`/my-account/orders/${order.id}`}
-              className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-700 transition-colors"
-              aria-label="View order details"
-            >
-              <svg
-                width="16"
-                height="16"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
-                strokeLinecap="round"
-                strokeLinejoin="round"
+              {/* Chevron */}
+              <Link
+                href={`/my-account/orders/${order.id}`}
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-700 transition-colors"
+                aria-label="View order details"
               >
-                <path d="m9 18 6-6-6-6" />
-              </svg>
-            </Link>
-          </div>
-
-          {/* Action buttons row — inside the card */}
-          {(order.status === "Processing" || order.status === "Shipped") && (
-            <div className="flex items-center gap-3 px-3 pb-3">
-              <button
-                onClick={onCancel}
-                className="flex-1 py-1.5 rounded border border-gray-300 bg-white text-xs font-medium text-gray-700 hover:bg-gray-50 transition cursor-pointer"
-              >
-                Cancel
-              </button>
-              <button
-                onClick={onTrack}
-                className="flex-1 py-1.5 rounded border border-gray-300 bg-white text-xs font-medium text-gray-700 hover:bg-gray-50 transition cursor-pointer flex items-center justify-center gap-1.5"
-              >
-                {/* Person/location pin icon matching reference image */}
-                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                  <circle cx="12" cy="8" r="4" />
-                  <path d="M20 21a8 8 0 1 0-16 0" />
+                <svg
+                  width="16"
+                  height="16"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                >
+                  <path d="m9 18 6-6-6-6" />
                 </svg>
-                Track
-              </button>
+              </Link>
             </div>
-          )}
-          {order.status === "Delivered" && (
-            <div className="flex items-center gap-3 px-3 pb-3">
-              <button
-                onClick={() => !item.isReviewed && onReview(item)}
-                disabled={item.isReviewed}
-                className={`flex-1 py-1.5 rounded border border-gray-300 text-xs font-medium transition ${item.isReviewed
-                  ? "bg-gray-100 text-gray-400 cursor-not-allowed"
-                  : "bg-white text-gray-700 hover:bg-gray-50 cursor-pointer"
-                  }`}
-              >
-                {item.isReviewed ? "Review Submitted" : "Write Review"}
-              </button>
-              <button
-                onClick={() => onReturn(order, item)}
-                className="flex-1 py-1.5 rounded border border-gray-300 bg-white text-xs font-medium text-gray-700 hover:bg-gray-50 transition cursor-pointer"
-              >
-                Return
-              </button>
-              <button
-                onClick={() => onBuyAgain(item)}
-                className="flex-1 py-1.5 rounded border border-gray-300 bg-white text-xs font-medium text-gray-700 hover:bg-gray-50 transition text-center cursor-pointer"
-              >
-                Buy Again
-              </button>
-            </div>
-          )}
+
+            {/* Action buttons row — inside the card */}
+            {(itemEffectiveStatus === "Processing" || itemEffectiveStatus === "Shipped") && (
+              <div className="flex items-center gap-3 px-3 pb-3">
+                <button
+                  onClick={() => onCancelItem(item)}
+                  className="flex-1 py-1.5 rounded border border-gray-300 bg-white text-xs font-medium text-gray-700 hover:bg-red-50 hover:text-red-700 hover:border-red-300 transition cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  onClick={onTrack}
+                  className="flex-1 py-1.5 rounded border border-gray-300 bg-white text-xs font-medium text-gray-700 hover:bg-gray-50 transition cursor-pointer flex items-center justify-center gap-1.5"
+                >
+                  {/* Person/location pin icon matching reference image */}
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                    <circle cx="12" cy="8" r="4" />
+                    <path d="M20 21a8 8 0 1 0-16 0" />
+                  </svg>
+                  Track
+                </button>
+              </div>
+            )}
+            {itemEffectiveStatus === "Delivered" && (
+              <div className="flex flex-wrap items-center gap-2 sm:gap-3 px-3 pb-3">
+                <a
+                  href={`/checkout/download-invoice?orderId=${encodeURIComponent(order.id)}&itemId=${encodeURIComponent(item.id)}&auto=true`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    const url = `/checkout/download-invoice?orderId=${encodeURIComponent(order.id)}&itemId=${encodeURIComponent(item.id)}&auto=true`;
+                    try {
+                      const win = window.open(url, "_blank", "noopener,noreferrer");
+                      if (!win || win.closed || typeof win.closed === "undefined") {
+                        window.location.href = url;
+                      }
+                      e.preventDefault();
+                    } catch {
+                      window.location.href = url;
+                      e.preventDefault();
+                    }
+                  }}
+                  className="flex-1 min-w-[120px] py-1.5 rounded border border-gray-300 bg-white text-xs font-medium text-gray-700 hover:bg-gray-50 transition flex items-center justify-center gap-1.5 shadow-sm cursor-pointer"
+                >
+                  <svg
+                    width="12"
+                    height="12"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  >
+                    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                    <polyline points="7 10 12 15 17 10" />
+                    <line x1="12" y1="15" x2="12" y2="3" />
+                  </svg>
+                  Download Invoice
+                </a>
+                <button
+                  onClick={() => !item.isReviewed && onReview(item)}
+                  disabled={item.isReviewed}
+                  className={`flex-1 min-w-[100px] py-1.5 rounded border border-gray-300 text-xs font-medium transition ${item.isReviewed
+                    ? "bg-gray-100 text-gray-400 cursor-not-allowed"
+                    : "bg-white text-gray-700 hover:bg-gray-50 cursor-pointer"
+                    }`}
+                >
+                  {item.isReviewed ? "Review Submitted" : "Write Review"}
+                </button>
+                <button
+                  onClick={() => onReturn(order, item)}
+                  className="flex-1 min-w-[80px] py-1.5 rounded border border-gray-300 bg-white text-xs font-medium text-gray-700 hover:bg-gray-50 transition cursor-pointer"
+                >
+                  Return
+                </button>
+                <button
+                  onClick={() => onBuyAgain(item)}
+                  className="flex-1 min-w-[80px] py-1.5 rounded border border-gray-300 bg-white text-xs font-medium text-gray-700 hover:bg-gray-50 transition text-center cursor-pointer"
+                >
+                  Buy Again
+                </button>
+              </div>
+            )}
+          </div>
         </div>
-            </>
-          );
-        })()}
-
-      </div>
-    ))}
+      );
+    })}
   </div>
-);
-
-// ─── Skeleton loader ──────────────────────────────────────────────────────────
+  );
+};
 
 const OrderSkeleton = () => (
   <div className="border border-gray-200 rounded-xl bg-white mb-4 overflow-hidden animate-pulse">
@@ -1042,7 +1241,11 @@ const OrdersPage = () => {
 
   // ── Modal state ───────────────────────────────────────────────────────────
   const [trackOrder, setTrackOrder] = useState<UIOrder | null>(null);
-  const [cancelOrder, setCancelOrder] = useState<UIOrder | null>(null);
+  const [cancelEntireOrderTarget, setCancelEntireOrderTarget] = useState<UIOrder | null>(null);
+  const [cancelItemTarget, setCancelItemTarget] = useState<{
+    order: UIOrder;
+    item: UIOrderItem;
+  } | null>(null);
   const [returnTarget, setReturnTarget] = useState<{
     order: UIOrder;
     item: UIOrderItem;
@@ -1051,11 +1254,21 @@ const OrdersPage = () => {
 
   // ── Fetch ──────────────────────────────────────────────────────────────────
   const fetchOrders = useCallback(
-    async (page: number, status: string) => {
+    async (
+      page: number = currentPage,
+      status: string = statusFilter,
+      time: string = timeMonths,
+    ) => {
       setLoading(true);
       setError(null);
       try {
-        const res = await getMyOrders(page, PAGE_SIZE, status);
+        let startDate: string | undefined = undefined;
+        if (time !== "all") {
+          const cutoff = new Date();
+          cutoff.setMonth(cutoff.getMonth() - Number(time));
+          startDate = cutoff.toISOString();
+        }
+        const res = await getMyOrders(page, PAGE_SIZE, status, startDate);
         if (res.success && res.data) {
           const { orders: raw, totalOrders: total, totalPages: pages } =
             res.data;
@@ -1071,13 +1284,13 @@ const OrdersPage = () => {
         setLoading(false);
       }
     },
-    [],
+    [currentPage, statusFilter, timeMonths],
   );
 
-  // Re-fetch whenever page or status filter changes
+  // Re-fetch whenever page, status filter, or time filter changes
   useEffect(() => {
-    fetchOrders(currentPage, statusFilter);
-  }, [currentPage, statusFilter, fetchOrders]);
+    fetchOrders(currentPage, statusFilter, timeMonths);
+  }, [currentPage, statusFilter, timeMonths, fetchOrders]);
 
   const handleBuyAgain = (item: UIOrderItem) => {
     const buyNowItem = {
@@ -1107,18 +1320,20 @@ const OrdersPage = () => {
     setCurrentPage(1);
   };
 
-  // ── Client-side filtering (search + time) ─────────────────────────────────
+  // Reset to page 1 when time filter changes
+  const handleTimeChange = (val: string) => {
+    setTimeMonths(val);
+    setCurrentPage(1);
+  };
+
+  // ── Client-side filtering (search) ─────────────────────────────────────────
   const visibleOrders = orders.filter((order) => {
-    // Time filter (applied on fetched data)
-    if (timeMonths !== "all") {
-      const cutoff = new Date();
-      cutoff.setMonth(cutoff.getMonth() - Number(timeMonths));
-      if (new Date(order.placedAt) < cutoff) return false;
-    }
     // Search filter
     if (search.trim()) {
       const q = search.toLowerCase();
-      const matchId = order.orderId.toLowerCase().includes(q) || order.id.toLowerCase().includes(q);
+      const matchId =
+        order.orderId.toLowerCase().includes(q) ||
+        order.id.toLowerCase().includes(q);
       const matchItem = order.items.some((i) =>
         i.name.toLowerCase().includes(q),
       );
@@ -1172,11 +1387,11 @@ const OrdersPage = () => {
             {totalOrders === 1 ? "order" : "orders"} placed in
           </span>
 
-          {/* Time filter (client-side) */}
+          {/* Time filter (server-side) */}
           <div className="relative">
             <select
               value={timeMonths}
-              onChange={(e) => setTimeMonths(e.target.value)}
+              onChange={(e) => handleTimeChange(e.target.value)}
               className="appearance-none bg-white border border-gray-200 rounded-lg pl-7 pr-14 py-1.5 text-sm text-gray-700 focus:outline-none focus:ring-1 focus:ring-[#a97f0f] cursor-pointer"
             >
               {TIME_FILTER_OPTIONS.map((o) => (
@@ -1213,7 +1428,7 @@ const OrdersPage = () => {
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><circle cx="12" cy="12" r="10" /><line x1="12" y1="8" x2="12" y2="12" /><line x1="12" y1="16" x2="12.01" y2="16" /></svg>
             {error}
             <button
-              onClick={() => fetchOrders(currentPage, statusFilter)}
+              onClick={() => fetchOrders(currentPage, statusFilter, timeMonths)}
               className="ml-auto text-xs font-semibold underline cursor-pointer hover:text-red-800"
             >
               Retry
@@ -1247,7 +1462,7 @@ const OrdersPage = () => {
                 : "Try adjusting your search or filter"}
             </p>
             <Link
-              href="/product-list"
+              href="/"
               className="mt-5 px-6 py-2.5 bg-gray-900 text-white text-sm rounded-lg hover:bg-black transition font-medium"
             >
               Start Shopping
@@ -1263,7 +1478,10 @@ const OrdersPage = () => {
                 key={order.id}
                 order={order}
                 onTrack={() => setTrackOrder(order)}
-                onCancel={() => setCancelOrder(order)}
+                onCancelEntireOrder={() => setCancelEntireOrderTarget(order)}
+                onCancelItem={(item) =>
+                  setCancelItemTarget({ order, item })
+                }
                 onReturn={(ord, itm) =>
                   setReturnTarget({ order: ord, item: itm })
                 }
@@ -1311,17 +1529,56 @@ const OrdersPage = () => {
       {trackOrder && (
         <TrackModal order={trackOrder} onClose={() => setTrackOrder(null)} />
       )}
-      {cancelOrder && (
-        <CancelModal
-          order={cancelOrder}
-          onClose={() => setCancelOrder(null)}
+      {cancelEntireOrderTarget && (
+        <CancelOrderModal
+          order={cancelEntireOrderTarget}
+          onClose={() => setCancelEntireOrderTarget(null)}
           onSuccess={(cancelledId) => {
             setOrders((prev) =>
               prev.map((ord) =>
-                ord.id === cancelledId ? { ...ord, status: "Cancelled" } : ord
+                ord.id === cancelledId
+                  ? {
+                      ...ord,
+                      status: "Cancelled",
+                      items: ord.items.map((it) => ({
+                        ...it,
+                        status: "Cancelled",
+                      })),
+                    }
+                  : ord
               )
             );
-            fetchOrders(currentPage, statusFilter);
+            fetchOrders(currentPage, statusFilter, timeMonths);
+          }}
+        />
+      )}
+      {cancelItemTarget && (
+        <CancelItemModal
+          order={cancelItemTarget.order}
+          item={cancelItemTarget.item}
+          onClose={() => setCancelItemTarget(null)}
+          onSuccess={(orderId, itemId) => {
+            setOrders((prev) =>
+              prev.map((ord) => {
+                if (ord.id !== orderId) return ord;
+                const updatedItems = ord.items.map((it) =>
+                  it.id === itemId
+                    ? { ...it, status: "Cancelled" as OrderStatus }
+                    : it
+                );
+                const hasRemainingActive = updatedItems.some(
+                  (it) => it.status !== "Cancelled"
+                );
+                return {
+                  ...ord,
+                  status: hasRemainingActive
+                    ? ord.status
+                    : ("Cancelled" as OrderStatus),
+                  items: updatedItems,
+                };
+              })
+            );
+            fetchOrders(currentPage, statusFilter, timeMonths);
           }}
         />
       )}
@@ -1329,7 +1586,7 @@ const OrdersPage = () => {
         <ReviewModal
           item={reviewItem}
           onClose={() => setReviewItem(null)}
-          onSuccess={() => fetchOrders(currentPage, statusFilter)}
+          onSuccess={() => fetchOrders(currentPage, statusFilter, timeMonths)}
         />
       )}
       {returnTarget && (
@@ -1345,7 +1602,7 @@ const OrdersPage = () => {
                   : ord
               )
             );
-            fetchOrders(currentPage, statusFilter);
+            fetchOrders(currentPage, statusFilter, timeMonths);
           }}
         />
       )}

@@ -23,13 +23,15 @@ import {
 } from "../../services/firebase";
 import { verifyIdToken, login } from "../../services/authService";
 import { mergeGuestCartOnLogin } from "../../hooks/useCart";
+import { mergeGuestWishlistOnLogin } from "../../hooks/useWishlist";
+import { dispatchCartUpdated, dispatchWishlistUpdated } from "../../hooks/shopEvents";
 import {
   consumeRedirectTarget,
   syncRedirectFromQuery,
 } from "../../utils/authRedirect";
 import { getLoginCoupon } from "../../services/couponService";
 import { useSettings } from "../../hooks/useSettings";
-import { getLogoUrl } from "../../services/settingsService";
+import { getLogoUrl, getLoginImageUrl } from "../../services/settingsService";
 import toast from "react-hot-toast";
 
 declare global {
@@ -54,10 +56,21 @@ interface LoginCoupon {
   applicableIds?: Array<{ name?: string; slug?: string } | string>;
 }
 
+interface LoginFormProps {
+  initialLoginImage?: string;
+  initialLogoUrl?: string;
+  initialSettings?: any;
+}
+
 // ✅ Inner component that safely uses useSearchParams
-const LoginForm = () => {
-  const { settings } = useSettings();
-  const logoUrl = getLogoUrl(settings);
+const LoginForm = ({
+  initialLoginImage,
+  initialLogoUrl,
+  initialSettings,
+}: LoginFormProps = {}) => {
+  const { settings } = useSettings(initialSettings);
+  const logoUrl = initialLogoUrl || getLogoUrl(settings);
+  const loginImageUrl = initialLoginImage || getLoginImageUrl(settings);
   const router = useRouter();
   const searchParams = useSearchParams();
   const [phoneNumber, setPhoneNumber] = useState("");
@@ -70,7 +83,38 @@ const LoginForm = () => {
 
   useEffect(() => {
     syncRedirectFromQuery(searchParams.get("redirect"));
+    resetRecaptcha(RECAPTCHA_CONTAINER_ID);
+    return () => {
+      resetRecaptcha(RECAPTCHA_CONTAINER_ID);
+    };
   }, [searchParams]);
+
+  // Handle returning from redirect sign-in (fallback for popup-blocked)
+  useEffect(() => {
+    let isMounted = true;
+    getRedirectResult(auth)
+      .then(async (result) => {
+        if (!isMounted || !result?.user) return;
+        setLoading(true);
+        try {
+          const idToken = await result.user.getIdToken();
+          await completeSocialLogin(idToken);
+        } catch (err) {
+          console.error("Redirect login processing error:", err);
+        } finally {
+          if (isMounted) setLoading(false);
+        }
+      })
+      .catch((err) => {
+        if (err?.code !== "auth/null-user") {
+          console.error("Redirect sign-in error:", err);
+        }
+      });
+
+    return () => {
+      isMounted = false;
+    };
+  }, []);
 
 
 
@@ -124,14 +168,14 @@ const LoginForm = () => {
         ? applicableItem.slug || null
         : null;
 
-    if (!loginCoupon || isHidden) return "/product-list";
+    if (!loginCoupon || isHidden) return "/";
     if (loginCoupon.scope === "Specific_Product" && applicableSlug) {
       return `/product/${applicableSlug}`;
     }
     if (loginCoupon.scope === "Category" && applicableSlug) {
       return `/${applicableSlug}`;
     }
-    return "/product-list";
+    return "/";
   })();
 
   const setupRecaptcha = async () => {
@@ -224,7 +268,12 @@ const LoginForm = () => {
         return;
       }
       login(data.token, data.user);
-      await mergeGuestCartOnLogin();
+      await Promise.allSettled([
+        mergeGuestCartOnLogin(),
+        mergeGuestWishlistOnLogin(),
+      ]);
+      dispatchCartUpdated();
+      dispatchWishlistUpdated();
       toast.success("Logged in successfully!");
       const redirectUrl = consumeRedirectTarget();
       if (redirectUrl) {
@@ -265,6 +314,22 @@ const LoginForm = () => {
       const firebaseError = error as { code?: string; message?: string };
       console.error("Google Login Error:", error);
       if (
+        firebaseError.code === "auth/popup-blocked" ||
+        firebaseError.message?.includes("popup-blocked")
+      ) {
+        try {
+          toast.loading("Popup blocked. Redirecting to Google Sign-In...", {
+            duration: 3000,
+          });
+          await signInWithRedirect(auth, googleProvider);
+          return;
+        } catch (redirectError) {
+          console.error("Google redirect sign-in failed:", redirectError);
+        }
+      } else if (firebaseError.code === "auth/popup-closed-by-user") {
+        // User closed the popup intentionally
+        return;
+      } else if (
         firebaseError.code === "auth/account-exists-with-different-credential"
       ) {
         toast.error(
@@ -297,6 +362,19 @@ const LoginForm = () => {
       const firebaseError = error as { code?: string; message?: string };
       console.error("Facebook Login Error:", error);
       if (
+        firebaseError.code === "auth/popup-blocked" ||
+        firebaseError.message?.includes("popup-blocked")
+      ) {
+        try {
+          toast.loading("Popup blocked. Redirecting to Facebook Sign-In...", {
+            duration: 3000,
+          });
+          await signInWithRedirect(auth, facebookProvider);
+          return;
+        } catch (redirectError) {
+          console.error("Facebook redirect sign-in failed:", redirectError);
+        }
+      } else if (
         firebaseError.code === "auth/account-exists-with-different-credential"
       ) {
         toast.error(
@@ -321,11 +399,12 @@ const LoginForm = () => {
           {/* LEFT IMAGE */}
           <div className="relative hidden md:block overflow-hidden">
             <Image
-              src="/assets/updated-login-left.jpg"
+              src={loginImageUrl}
               alt="Register Offer"
               fill
               className="object-cover object-top"
               priority
+              suppressHydrationWarning
             />
             <div className="absolute inset-x-0 bottom-0 h-72 bg-gradient-to-t from-black via-black/50 to-transparent" />
 
@@ -364,6 +443,7 @@ const LoginForm = () => {
                     width={180}
                     height={60}
                     className="h-[60px] w-auto object-contain"
+                    suppressHydrationWarning
                   />
                 </Link>
               </div>

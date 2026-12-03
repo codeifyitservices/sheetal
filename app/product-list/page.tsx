@@ -1,20 +1,26 @@
-import { Metadata } from "next";
-import Footer from "../components/Footer";
-import ProductListClient from "./ProductListClient";
+import { redirect } from "next/navigation";
 
-export const metadata: Metadata = {
-  title: "All Products | Studio By Sheetal",
-  description: "Browse our complete collection of exquisite sarees, ethnic wear, and designer ensembles at Studio By Sheetal.",
-  keywords: "saree collection, designer ethnic wear, luxury sarees, bridal collection, Studio By Sheetal products",
+export const dynamic = "force-dynamic";
+
+interface ProductListPageProps {
+  searchParams: Promise<{ search?: string | string[]; q?: string | string[] }>;
+}
+
+const extractSearchQuery = (val?: string | string[]): string => {
+  const raw = Array.isArray(val) ? val[0] : val;
+  return typeof raw === "string" ? raw.trim() : "";
 };
 
-const ProductListPage = () => {
-  return (
-    <>
-      <ProductListClient />
-      <Footer />
-    </>
-  );
+const ProductListPage = async ({ searchParams }: ProductListPageProps) => {
+  const resolved = await searchParams;
+  const query =
+    extractSearchQuery(resolved?.search) || extractSearchQuery(resolved?.q);
+
+  if (query) {
+    redirect(`/search?search=${encodeURIComponent(query)}`);
+  }
+
+  redirect("/");
 };
 
 export default ProductListPage;

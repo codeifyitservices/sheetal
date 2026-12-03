@@ -13,6 +13,7 @@ import { getCategoryImageUrl } from "../services/categoryService";
 import { useCategories } from "../hooks/useCategories";
 import Image from "next/image";
 import { buildProductHref } from "../utils/productRoutes";
+import { getProductDisplayPrice } from "../utils/productPricing";
 
 const PREVIOUS_SEARCHES_KEY = "previous_searches";
 const MAX_PREVIOUS_SEARCHES = 5;
@@ -61,8 +62,11 @@ const addSearchQuery = (queryText: string) => {
   addClickedItem({ type: "query", name: trimmed });
 };
 
-const getSearchResultsHref = (queryText: string) =>
-  `/product-list?search=${encodeURIComponent(queryText.trim())}`;
+const getSearchResultsHref = (queryText?: string) => {
+  const trimmed = queryText?.trim();
+  if (!trimmed) return "/";
+  return `/search?search=${encodeURIComponent(trimmed)}`;
+};
 
 interface SearchModalProps {
   isOpen: boolean;
@@ -135,17 +139,22 @@ const SearchModal: React.FC<SearchModalProps> = ({
         fetchProducts({ sort: "-viewCount", limit: 4, status: "Active" })
           .then((prodRes) => {
             if (prodRes.success && prodRes.products) {
+              const isProductInStock = (p: Product) => {
+                if (!p || !p._id || !p.slug || !p.name || p.status !== "Active") return false;
+                const hasVariantSizes = p.variants?.some(
+                  (v) => Array.isArray(v.sizes) && v.sizes.length > 0,
+                );
+                if (hasVariantSizes) {
+                  const hasVariantStock = p.variants.some((v) =>
+                    v.sizes?.some((s) => Number(s.stock || 0) > 0),
+                  );
+                  const hasOverallStock = p.stock === undefined || Number(p.stock) > 0;
+                  return hasVariantStock && hasOverallStock;
+                }
+                return (p.stock ?? 0) > 0;
+              };
               setTrendingProducts(
-                prodRes.products.filter(
-                  (product) =>
-                    Boolean(
-                      product &&
-                        product._id &&
-                        product.slug &&
-                        product.name &&
-                        product.status === "Active",
-                    ),
-                ),
+                prodRes.products.filter(isProductInStock),
               );
             }
           })
@@ -172,15 +181,22 @@ const SearchModal: React.FC<SearchModalProps> = ({
             const productResults = rawResults.filter(
               (r) => r.type === "product",
             );
+            const isProductInStock = (p: any) => {
+              if (!p || !p._id || !p.slug || !p.name || p.status !== "Active") return false;
+              const hasVariantSizes = p.variants?.some(
+                (v: any) => Array.isArray(v.sizes) && v.sizes.length > 0,
+              );
+              if (hasVariantSizes) {
+                const hasVariantStock = p.variants.some((v: any) =>
+                  v.sizes?.some((s: any) => Number(s.stock || 0) > 0),
+                );
+                const hasOverallStock = p.stock === undefined || Number(p.stock) > 0;
+                return hasVariantStock && hasOverallStock;
+              }
+              return (p.stock ?? 0) > 0;
+            };
             const visibleProductResults = productResults.filter(
-              (r) =>
-                Boolean(
-                  r.data &&
-                    r.data._id &&
-                    r.data.slug &&
-                    r.data.name &&
-                    r.data.status === "Active",
-                ),
+              (r) => r.data && isProductInStock(r.data),
             );
 
             if (visibleProductResults.length === 0) {
@@ -202,16 +218,15 @@ const SearchModal: React.FC<SearchModalProps> = ({
             if (fullRes.success && fullRes.products?.length) {
               const fullProductMap = new Map<string, Product>(
                 fullRes.products
-                  .filter(
-                    (p: Product) =>
-                      Boolean(p && p._id && p.slug && p.name && p.status === "Active"),
-                  )
+                  .filter(isProductInStock)
                   .map((p: Product) => [p._id, p]),
               );
-              const enrichedProductResults = visibleProductResults.map((r) => ({
-                ...r,
-                data: fullProductMap.get(r.data._id ?? r.data.id) ?? r.data,
-              }));
+              const enrichedProductResults = visibleProductResults
+                .map((r) => ({
+                  ...r,
+                  data: fullProductMap.get(r.data._id ?? r.data.id) ?? r.data,
+                }))
+                .filter((r) => isProductInStock(r.data));
               setResults([...categoryResults, ...enrichedProductResults]);
             } else {
               setResults([...categoryResults, ...visibleProductResults]);
@@ -247,38 +262,21 @@ const SearchModal: React.FC<SearchModalProps> = ({
   }, [isOpen, onClose]);
 
   const getPriceDisplay = (product: any) => {
-    let minPrice = Infinity;
-    let relatedMrp = 0;
-    let discount = 0;
+    const priceInfo = getProductDisplayPrice(product);
+    const minPrice = priceInfo.price;
+    const relatedMrp = priceInfo.mrp;
+    const discount = priceInfo.hasDiscount
+      ? Math.round(((relatedMrp - minPrice) / relatedMrp) * 100)
+      : 0;
 
-    if (product.minPrice !== undefined) {
-      minPrice = product.minPrice;
-      relatedMrp = product.mrp || 0;
-      discount = product.discount || 0;
-    } else if (product.variants && product.variants.length > 0) {
-      product.variants.forEach((v: any) => {
-        v.sizes?.forEach((s: any) => {
-          const effective =
-            s.discountPrice && s.discountPrice > 0 ? s.discountPrice : s.price;
-          if (effective > 0 && effective < minPrice) {
-            minPrice = effective;
-            relatedMrp = s.price;
-          }
-        });
-      });
-      if (minPrice !== Infinity && relatedMrp > minPrice) {
-        discount = Math.round(((relatedMrp - minPrice) / relatedMrp) * 100);
-      }
-    }
-
-    if (minPrice === Infinity || minPrice === 0) return null;
+    if (minPrice < 0) return null;
 
     return (
       <div className="flex items-center gap-1.5 mt-1 flex-wrap">
         <span className="font-semibold text-gray-900 text-[13px]">
           ₹{minPrice}
         </span>
-        {relatedMrp > minPrice && (
+        {priceInfo.hasDiscount && relatedMrp > minPrice && (
           <>
             <span className="line-through text-[13px] text-gray-400">
               ₹{relatedMrp}
@@ -452,7 +450,9 @@ const SearchModal: React.FC<SearchModalProps> = ({
                             slug: item.slug,
                             categorySlug: item.categorySlug,
                           })
-                        : `/product-list?category=${encodeURIComponent(item.categoryName || "")}`
+                        : item.categorySlug
+                          ? `/${item.categorySlug}`
+                          : "/"
                     }
                     onClick={() => {
                       addClickedItem(item);
@@ -503,7 +503,7 @@ const SearchModal: React.FC<SearchModalProps> = ({
             className="relative aspect-[3/4] rounded-lg overflow-hidden group"
           >
             <Link
-              href={`/product-list?category=${cat.slug}`}
+              href={`/${cat.slug}`}
               className="block h-full w-full"
               onClick={() => {
                 addClickedItem({
@@ -522,7 +522,7 @@ const SearchModal: React.FC<SearchModalProps> = ({
               />
             </Link>
             <Link
-              href={`/product-list?category=${cat.slug}`}
+              href={`/${cat.slug}`}
               className="absolute bottom-0 left-0 w-full text-center text-white text-[16px] bg-gradient-to-t from-[#251d05] to-transparent pt-[60px] pb-[15px] transition-all duration-300 pointer-events-auto"
               onClick={() => {
                 addClickedItem({
@@ -543,7 +543,7 @@ const SearchModal: React.FC<SearchModalProps> = ({
 
       <div className="mt-8 flex justify-center">
         <Link
-          href="/product-list"
+          href="/"
           onClick={onClose}
           className="inline-block border border-black text-black px-6 py-2.5 text-[12px] uppercase tracking-[0.15em] font-medium transition-colors duration-300 rounded-[2px]"
         >

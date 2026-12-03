@@ -18,6 +18,16 @@ export const toggleWishlist = async (productId: string) => {
   });
 };
 
+export const mergeGuestWishlist = async (productIds: string[]) => {
+  return apiFetch("/users/wishlist/merge-guest", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ productIds }),
+  });
+};
+
 export interface ProductImage {
   url: string;
   alt: string;
@@ -67,7 +77,11 @@ export interface Product {
   description: string;
   materialCare: string;
   isStarred?: boolean;
+  sortOrder?: number;
+  createdAt?: string;
   gstPercent: number;
+  hasCustomGst?: boolean;
+  hsnCode?: string;
   price?: number;
   categorySlug?: string;
   discountPrice?: number;
@@ -88,6 +102,7 @@ export interface Product {
     name: string;
     slug: string;
     sizeChart?: SizeChartData | null;
+    sizeMode?: string;
   };
   sizeChart?: SizeChartData | null;
 

@@ -1,23 +1,17 @@
 "use client";
-import React, { Suspense, useEffect } from "react";
-import { useRouter } from "next/navigation";
+import React, { Suspense, useEffect, useState } from "react";
 import WishlistContent from "./components/WishlistContent";
-import { isAuthenticated } from "../services/authService";
-import { redirectToLogin } from "../utils/authRedirect";
 import StorefrontLoadingShell from "../components/StorefrontLoadingShell";
 
 const WishlistPage = () => {
-  const router = useRouter();
-  const isLoggedIn = isAuthenticated();
+  const [mounted, setMounted] = useState(false);
 
   useEffect(() => {
-    if (!isLoggedIn) {
-      redirectToLogin(router, "/wishlist");
-    }
-  }, [router, isLoggedIn]);
+    setMounted(true);
+  }, []);
 
-  if (!isLoggedIn) {
-    return <StorefrontLoadingShell message="Redirecting to login..." />;
+  if (!mounted) {
+    return <StorefrontLoadingShell message="Loading wishlist..." />;
   }
 
   return (

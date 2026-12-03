@@ -6,6 +6,7 @@ import React, {
   useMemo,
   useRef,
 } from "react";
+import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import WishlistLoginModal from "../../components/WishlistLoginModal";
 import StorefrontLoadingShell from "../../components/StorefrontLoadingShell";
@@ -41,8 +42,26 @@ import { ORDER_CONFIRMED_EVENT } from "../../hooks/shopEvents";
 import { buildProductReviewsHref } from "../../utils/productRoutes";
 import toast from "react-hot-toast";
 import useSWR from "swr";
-import { getSettings } from "../../services/settingsService";
+import { getSettings, getEnquiryImageUrl } from "../../services/settingsService";
 import { canonicalizeSizeName } from "../../utils/sizeUtils";
+import { getProductDisplayPrice } from "../../utils/productPricing";
+
+const DEFAULT_FALLBACK_SIZE_CHART: SizeChartData = {
+  _id: "default-fallback-size-chart",
+  name: "Standard Size Chart",
+  headers: ["Size", "Bust", "Waist", "Hip", "Length"],
+  table: [
+    { cells: ["XS", "32", "26", "36", "44"] },
+    { cells: ["S", "34", "28", "38", "44"] },
+    { cells: ["M", "36", "30", "40", "45"] },
+    { cells: ["L", "38", "32", "42", "45"] },
+    { cells: ["XL", "40", "34", "44", "46"] },
+    { cells: ["XXL", "42", "36", "46", "46"] },
+    { cells: ["3XL", "44", "38", "48", "46"] },
+  ],
+  howToMeasureImage: "/assets/Apparel-Illustration.svg",
+  unit: "in",
+};
 
 const getStockLimitMessage = (count: number) =>
   `This item only has ${count} left.`;
@@ -91,26 +110,30 @@ interface RelatedProduct {
 // ─── Price helpers ────────────────────────────────────────────────────────────
 
 /**
- * A real discount only exists when discountPrice is set (> 0) AND is less than price.
- * discountPrice === 0 simply means "no discount configured".
+ * A discount exists when discountPrice is defined and is less than price.
  */
 function sizeHasDiscount(size: {
   price: number;
-  discountPrice: number;
+  discountPrice?: number | null;
 }): boolean {
-  return size.discountPrice > 0 && size.discountPrice < size.price;
+  return (
+    size.discountPrice !== undefined &&
+    size.discountPrice !== null &&
+    !isNaN(Number(size.discountPrice)) &&
+    Number(size.discountPrice) < Number(size.price)
+  );
 }
 
 /**
  * Effective selling price:
- * - Has real discount → discountPrice
- * - No discount       → price
+ * - Has discount → discountPrice
+ * - No discount  → price
  */
 function getEffectivePrice(size: {
   price: number;
-  discountPrice: number;
+  discountPrice?: number | null;
 }): number {
-  return sizeHasDiscount(size) ? size.discountPrice : size.price;
+  return sizeHasDiscount(size) ? Number(size.discountPrice) : Number(size.price);
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -175,11 +198,11 @@ const ProductDetailClient = ({ slug }: { slug: string }) => {
       const res = await fetchProductBySlug(slug);
       if (res.success && res.data) {
         setProduct(res.data);
-        setSizeChartData(
+        const resolvedChart =
           (res.data.sizeChart as SizeChartData | null) ||
-            (res.data.category?.sizeChart as SizeChartData | null) ||
-            null,
-        );
+          (res.data.category?.sizeChart as SizeChartData | null) ||
+          null;
+        setSizeChartData(resolvedChart || DEFAULT_FALLBACK_SIZE_CHART);
 
         const currentSelectedColor = selectedColorRef.current;
         const currentSelectedSize = selectedSizeRef.current;
@@ -215,10 +238,12 @@ const ProductDetailClient = ({ slug }: { slug: string }) => {
               matchedVariant.sizes.find(
                 (s: ProductVariant["sizes"][number]) => s.stock > 0,
               ) || null;
+            const fallbackSize =
+              nextAvailableSize || matchedVariant.sizes?.[0] || null;
             setSelectedSize(
-              nextAvailableSize ? canonicalizeSizeName(nextAvailableSize.name) : "",
+              fallbackSize ? canonicalizeSizeName(fallbackSize.name) : "",
             );
-            setSelectedSizeObject(nextAvailableSize);
+            setSelectedSizeObject(fallbackSize);
           }
         } else {
           const firstAvailableVariant = res.data.variants?.find(
@@ -246,15 +271,35 @@ const ProductDetailClient = ({ slug }: { slug: string }) => {
                 discountPrice: number;
               }) => s.stock > 0,
             );
-            if (firstAvailableSize) {
-              setSelectedSize(canonicalizeSizeName(firstAvailableSize.name));
-              setSelectedSizeObject(firstAvailableSize);
+            const resolvedSize =
+              firstAvailableSize || firstAvailableVariant.sizes?.[0] || null;
+            if (resolvedSize) {
+              setSelectedSize(canonicalizeSizeName(resolvedSize.name));
+              setSelectedSizeObject(resolvedSize);
             }
           } else {
-            setSelectedImage(getProductImageUrl(res.data));
-            setSelectedVariantData(null);
-            setSelectedSize("");
-            setSelectedSizeObject(null);
+            const firstVar = res.data.variants?.[0] || null;
+            if (firstVar) {
+              setSelectedVariantData(firstVar);
+              if (firstVar.color?.name) {
+                setSelectedColor(firstVar.color.name);
+              }
+              const initialGallery = getVariantGalleryUrls(res.data, firstVar);
+              setSelectedImage(initialGallery[0] || getProductImageUrl(res.data));
+              const firstSize = firstVar.sizes?.[0] || null;
+              if (firstSize) {
+                setSelectedSize(canonicalizeSizeName(firstSize.name));
+                setSelectedSizeObject(firstSize);
+              } else {
+                setSelectedSize("");
+                setSelectedSizeObject(null);
+              }
+            } else {
+              setSelectedImage(getProductImageUrl(res.data));
+              setSelectedVariantData(null);
+              setSelectedSize("");
+              setSelectedSizeObject(null);
+            }
           }
         }
 
@@ -444,27 +489,7 @@ const ProductDetailClient = ({ slug }: { slug: string }) => {
         // ── Recently viewed ────────────────────────────────────────────
         try {
           const RV_KEY = "__rv__";
-          let minPrice = Infinity;
-          let minMRP = Infinity;
-
-          res.data.variants?.forEach((v: ProductVariant) => {
-            v.sizes?.forEach((s: { price: number; discountPrice: number }) => {
-              if (sizeHasDiscount(s)) {
-                if (s.price < minMRP) minMRP = s.price;
-                if (s.discountPrice < minPrice) minPrice = s.discountPrice;
-              } else {
-                if (s.price > 0 && s.price < minPrice) minPrice = s.price;
-              }
-            });
-          });
-
-          if (minPrice === Infinity) minPrice = 0;
-          if (minMRP === Infinity) minMRP = 0;
-
-          const currentDiscount =
-            minMRP > 0 && minPrice < minMRP
-              ? `${Math.round(((minMRP - minPrice) / minMRP) * 100)}%`
-              : "0%";
+          const priceInfo = getProductDisplayPrice(res.data);
 
           const entry = {
             id: res.data.slug,
@@ -474,9 +499,9 @@ const ProductDetailClient = ({ slug }: { slug: string }) => {
             hoverImage: res.data.hoverImage?.url
               ? getApiImageUrl(res.data.hoverImage.url)
               : getProductImageUrl(res.data),
-            price: minPrice,
-            mrp: minMRP,
-            discount: currentDiscount,
+            price: priceInfo.price,
+            mrp: priceInfo.mrp,
+            discount: priceInfo.discount,
             soldOut: res.data.stock <= 0,
             rating: res.data.averageRating || 0,
           };
@@ -550,8 +575,6 @@ const ProductDetailClient = ({ slug }: { slug: string }) => {
       typeof window !== "undefined" ? localStorage.getItem("token") : null;
     if (rawToken && isTokenExpired(rawToken)) {
       logout();
-      redirectToLogin(router);
-      return;
     }
 
     if (!product || !selectedSize || !selectedColor) {
@@ -581,13 +604,19 @@ const ProductDetailClient = ({ slug }: { slug: string }) => {
       selectedVariant.v_image,
       product.mainImage?.url || "/assets/placeholder-product.jpg",
     );
+    const resolvedDiscountPrice =
+      selectedSizeInfo.discountPrice > 0 &&
+      selectedSizeInfo.discountPrice < selectedSizeInfo.price
+        ? selectedSizeInfo.discountPrice
+        : selectedSizeInfo.price || 0;
+
     await addToCart(
       product._id,
       selectedVariant._id,
       quantity,
       selectedSize,
       selectedSizeInfo.price || 0,
-      selectedSizeInfo.discountPrice || 0,
+      resolvedDiscountPrice,
       variantImageUrl,
       selectedColor,
       {
@@ -708,8 +737,24 @@ const ProductDetailClient = ({ slug }: { slug: string }) => {
   }, [galleryImages, selectedImage]);
 
   if (loading) return <StorefrontLoadingShell message="Loading product..." />;
-  if (!product)
-    return <StorefrontLoadingShell message={error || "Product not found"} />;
+  if (!product) {
+    return (
+      <main className="flex min-h-[50vh] flex-col items-center justify-center px-4 py-16 text-center font-[family-name:var(--font-montserrat)] bg-white">
+        <h1 className="text-3xl sm:text-4xl font-normal text-[#6a3f0e] font-[family-name:var(--font-optima)] mb-3">
+          Product Not Available
+        </h1>
+        <p className="text-gray-500 max-w-md mb-8 text-sm sm:text-base leading-relaxed">
+          The product you are looking for is currently unavailable or has been moved.
+        </p>
+        <Link
+          href="/"
+          className="inline-block rounded border border-[#bd9951] bg-[#bd9951] px-8 py-3 text-xs sm:text-sm font-semibold uppercase tracking-wider text-white transition-colors hover:bg-[#a38547]"
+        >
+          Explore Collections
+        </Link>
+      </main>
+    );
+  }
 
   // ── Derive colors, sizes, colorToSizes map ────────────────────────────────
   const allUniqueColors: ColorOption[] = [];
@@ -768,6 +813,14 @@ const ProductDetailClient = ({ slug }: { slug: string }) => {
     },
   );
 
+  const isFreeSizeOnly =
+    (allSizesForDisplay.length > 0 &&
+      allSizesForDisplay.every((s) => {
+        const canonical = canonicalizeSizeName(s.name);
+        return canonical === "Free Size" || canonical === "One Size";
+      })) ||
+    product?.category?.sizeMode === "free";
+
   const handleColorChange = (color: ColorOption) => {
     setSelectedColor(color.name);
     const newlySelectedVariant =
@@ -809,13 +862,53 @@ const ProductDetailClient = ({ slug }: { slug: string }) => {
 
   const handleSizeChange = (sizeName: string) => {
     const canonical = canonicalizeSizeName(sizeName);
-    setSelectedSize(canonical);
-    if (selectedVariantData) {
-      const foundSize = selectedVariantData.sizes.find(
-        (s) => canonicalizeSizeName(s.name) === canonical,
+
+    // 1. Check if the currently selected variant has this size with stock > 0
+    let targetVariant = selectedVariantData;
+    let foundSize = targetVariant?.sizes?.find(
+      (s) => canonicalizeSizeName(s.name) === canonical,
+    );
+
+    // If current variant does not have this size or has stock <= 0, search other variants
+    if (!foundSize || foundSize.stock <= 0) {
+      // Prioritize a variant that has this size in stock
+      const variantWithStock = product?.variants?.find((v) =>
+        v.sizes?.some(
+          (s) => canonicalizeSizeName(s.name) === canonical && s.stock > 0,
+        ),
       );
-      setSelectedSizeObject(foundSize || null);
+
+      const targetToSwitch =
+        variantWithStock ||
+        product?.variants?.find((v) =>
+          v.sizes?.some((s) => canonicalizeSizeName(s.name) === canonical),
+        );
+
+      if (targetToSwitch && targetToSwitch !== selectedVariantData) {
+        targetVariant = targetToSwitch;
+        foundSize = targetVariant.sizes?.find(
+          (s) => canonicalizeSizeName(s.name) === canonical,
+        );
+
+        if (targetVariant.color?.name) {
+          const colorName = targetVariant.color.name;
+          const colorOption = allUniqueColors.find((c) => c.name === colorName) || {
+            name: colorName,
+            image: getApiImageUrl(
+              targetVariant.v_image,
+              product?.mainImage?.url || "/assets/placeholder-product.jpg",
+            ),
+          };
+          setSelectedColor(colorName);
+          setSelectedVariantData(targetVariant);
+          const nextGallery = getVariantGalleryUrls(product, targetVariant);
+          setSelectedImage(nextGallery[0] || colorOption.image);
+        }
+      }
     }
+
+    setSelectedSize(canonical);
+    setSelectedSizeObject(foundSize || null);
   };
 
   // ── Price derivation ──────────────────────────────────────────────────────
@@ -846,9 +939,11 @@ const ProductDetailClient = ({ slug }: { slug: string }) => {
       ? `${Math.round(((resolvedSize.price - resolvedSize.discountPrice) / resolvedSize.price) * 100)}`
       : "0";
 
+  const isProductOutOfStock =
+    selectedSizeObject ? selectedSizeObject.stock <= 0 : product.stock <= 0;
+
   const isProductUnavailable =
-    (selectedSizeObject ? selectedSizeObject.stock <= 0 : product.stock <= 0) ||
-    currentSelectedPrice <= 0;
+    isProductOutOfStock || currentSelectedPrice < 0;
   // ─────────────────────────────────────────────────────────────────────────
 
   const productInfoData: ProductInfoData = {
@@ -892,28 +987,7 @@ const ProductDetailClient = ({ slug }: { slug: string }) => {
 
   const relatedProductsData: RelatedProduct[] = similarProducts
     .map((p: Product, idx: number) => {
-      let minPrice = Infinity;
-      let minMRP = Infinity;
-
-      (p.variants ?? []).forEach((variant) => {
-        (variant.sizes ?? []).forEach((size) => {
-          if (sizeHasDiscount(size)) {
-            if (size.price < minMRP) minMRP = size.price;
-            if (size.discountPrice < minPrice) minPrice = size.discountPrice;
-          } else {
-            if (size.price > 0 && size.price < minPrice) minPrice = size.price;
-          }
-        });
-      });
-
-      if (minPrice === Infinity) minPrice = 0;
-      if (minMRP === Infinity) minMRP = 0;
-
-      const currentDiscount =
-        minMRP > 0 && minPrice < minMRP
-          ? `${Math.round(((minMRP - minPrice) / minMRP) * 100)}%`
-          : "0%";
-
+      const priceInfo = getProductDisplayPrice(p);
       const isAdminPick = adminPickedIds.has(String(p._id));
 
       return {
@@ -924,9 +998,9 @@ const ProductDetailClient = ({ slug }: { slug: string }) => {
         hoverImage: p.hoverImage?.url
           ? getApiImageUrl(p.hoverImage.url)
           : getProductImageUrl(p),
-        price: minPrice,
-        mrp: minMRP,
-        discount: currentDiscount,
+        price: priceInfo.price,
+        mrp: priceInfo.mrp,
+        discount: priceInfo.discount,
         soldOut: p.stock <= 0,
         rating: p.averageRating || 0,
         _isAdminPick: isAdminPick,
@@ -964,6 +1038,7 @@ const ProductDetailClient = ({ slug }: { slug: string }) => {
             {product.name}
           </h1>
         </div>
+        
 
         <div className="flex flex-col lg:flex-row md:gap-13">
           <div className="lg:w-7/12">
@@ -973,7 +1048,7 @@ const ProductDetailClient = ({ slug }: { slug: string }) => {
               onImageChange={handleImageChange}
               title={product.name}
               isWishlisted={isProductInWishlist(product._id)}
-              onToggleWishlist={() => toggleProductInWishlist(product._id)}
+              onToggleWishlist={() => toggleProductInWishlist(product._id, product)}
               onScrollToSimilar={scrollToSimilarProducts}
               videoUrl={
                 selectedVariantData?.v_video?.url
@@ -1010,10 +1085,10 @@ const ProductDetailClient = ({ slug }: { slug: string }) => {
               setPincode={setPincode}
               pincodeMessage={pincodeMessage}
               checkPincode={checkPincode}
-              isOutOfStock={isProductUnavailable}
+              isOutOfStock={isProductOutOfStock}
               selectedVariantData={selectedVariantData}
               selectedVariantSizes={currentSelectedVariant?.sizes || []}
-              hasSizeChart={Boolean(sizeChartData)}
+              hasSizeChart={Boolean(sizeChartData) && !isFreeSizeOnly}
               settings={settings}
             />
           </div>
@@ -1048,18 +1123,19 @@ const ProductDetailClient = ({ slug }: { slug: string }) => {
         productTitle={product.name}
         sizes={productInfoData.allSizes}
         defaultSize={selectedSize}
+        badgeImage={getEnquiryImageUrl(settings)}
       />
 
       <SizeChartModal
-        isOpen={sizeChartOpen}
+        isOpen={sizeChartOpen && !isFreeSizeOnly}
         onClose={() => setSizeChartOpen(false)}
         selectedColor={selectedColor}
         colorToAvailableSizesMap={productInfoData.colorToAvailableSizesMap}
         selectedSize={selectedSize}
         setSelectedSize={setSelectedSize}
-        sizeChartData={sizeChartData}
+        sizeChartData={isFreeSizeOnly ? null : sizeChartData}
         onAddToCart={handleAddToCart}
-        onAddToWishlist={() => toggleProductInWishlist(product._id)}
+        onAddToWishlist={() => toggleProductInWishlist(product._id, product)}
         isWishlisted={isProductInWishlist(product._id)}
       />
 
