@@ -15,6 +15,7 @@ import WishlistLoginModal from "./WishlistLoginModal";
 import { buildProductHref } from "@/app/utils/productRoutes";
 import StarRating from "../product/components/StarRating";
 import { NewArrivalsContent } from "../services/homepageService";
+import { getProductDisplayPrice } from "../utils/productPricing";
 
 const MIN_FOR_CAROUSEL = 5;
 
@@ -27,7 +28,7 @@ const NewArrivals = ({ content }: { content?: NewArrivalsContent }) => {
     subheading: description = "Pick your beauty products today. 50% OFF on the new brands. Order all classy products today!",
     products: propProducts = [],
     buttonText = "Explore More",
-    buttonUrl = "/product-list?sort=newest",
+    buttonUrl = "/",
   } = content || {};
 
   const {
@@ -56,7 +57,17 @@ const NewArrivals = ({ content }: { content?: NewArrivalsContent }) => {
   const isAvailableProduct = (p: Product): boolean => {
     if (!p || !p._id || !p.slug || !p.name) return false;
     if (p.status && p.status !== "Active") return false;
-    return true;
+    const hasVariantSizes = p.variants?.some(
+      (v: any) => Array.isArray(v.sizes) && v.sizes.length > 0,
+    );
+    if (hasVariantSizes) {
+      const hasVariantStock = p.variants.some((v: any) =>
+        v.sizes?.some((s: any) => Number(s.stock || 0) > 0),
+      );
+      const hasOverallStock = p.stock === undefined || Number(p.stock) > 0;
+      return hasVariantStock && hasOverallStock;
+    }
+    return (p.stock ?? 0) > 0;
   };
 
   useEffect(() => {
@@ -84,33 +95,11 @@ const NewArrivals = ({ content }: { content?: NewArrivalsContent }) => {
   }, [content, propProducts]);
 
   const getDisplayPrice = (product: Product) => {
-    let minPrice = Infinity;
-    let relatedMrp = 0;
-
-    product.variants?.forEach((v: any) => {
-      v.sizes?.forEach((s: any) => {
-        const effective = s.discountPrice > 0 ? s.discountPrice : s.price;
-        if (effective > 0 && effective < minPrice) {
-          minPrice = effective;
-          relatedMrp = s.price;
-        }
-      });
-    });
-
-    if (minPrice === Infinity) {
-      minPrice = 0;
-      relatedMrp = 0;
-    }
-
-    const discount =
-      minPrice > 0 && relatedMrp > minPrice
-        ? `${Math.round(((relatedMrp - minPrice) / relatedMrp) * 100)}% OFF`
-        : "";
-
+    const priceInfo = getProductDisplayPrice(product);
     return {
-      price: minPrice > 0 ? `₹ ${minPrice.toFixed(2)}` : "Price on Request",
-      mrp: minPrice > 0 && relatedMrp > 0 ? `₹ ${relatedMrp.toFixed(2)}` : "",
-      discount,
+      price: priceInfo.price >= 0 ? `₹ ${priceInfo.price.toFixed(2)}` : "Price on Request",
+      mrp: priceInfo.hasDiscount && priceInfo.mrp > 0 ? `₹ ${priceInfo.mrp.toFixed(2)}` : "",
+      discount: priceInfo.discount ? `${priceInfo.discount} OFF` : "",
     };
   };
 
@@ -142,7 +131,7 @@ const NewArrivals = ({ content }: { content?: NewArrivalsContent }) => {
               onClick={(e) => {
                 e.preventDefault();
                 e.stopPropagation();
-                toggleProductInWishlist(product._id);
+                toggleProductInWishlist(product._id, product);
               }}
             >
               <Image
@@ -291,7 +280,7 @@ const NewArrivals = ({ content }: { content?: NewArrivalsContent }) => {
                 <button
                   onClick={scrollPrev}
                   aria-label="Previous product"
-                  className="absolute left-[-50px] cursor-pointer bottom-[40%] -translate-y-1/2 w-12 h-12 flex items-center justify-center opacity-0 group-hover/slider:opacity-100 transition-opacity duration-300 z-10"
+                  className="absolute left-[-20px] md:left-[-50px] cursor-pointer bottom-[40%] -translate-y-1/2 w-12 h-12 hidden md:flex items-center justify-center opacity-0 group-hover/slider:opacity-100 transition-opacity duration-300 z-10"
                 >
                   <Image
                     src="/assets/left-image.png"
@@ -304,7 +293,7 @@ const NewArrivals = ({ content }: { content?: NewArrivalsContent }) => {
                 <button
                   onClick={scrollNext}
                   aria-label="Next product"
-                  className="absolute right-[-50px] cursor-pointer bottom-[40%] -translate-y-1/2 w-12 h-12 flex items-center justify-center opacity-0 group-hover/slider:opacity-100 transition-opacity duration-300 z-10"
+                  className="absolute right-[-20px] md:right-[-50px] cursor-pointer bottom-[40%] -translate-y-1/2 w-12 h-12 hidden md:flex items-center justify-center opacity-0 group-hover/slider:opacity-100 transition-opacity duration-300 z-10"
                 >
                   <Image
                     src="/assets/right-image.png"

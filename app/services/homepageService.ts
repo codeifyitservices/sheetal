@@ -59,6 +59,8 @@ export interface NewArrivalsContent {
 export interface InstagramDiariesContent {
   heading: string;
   subheading: string;
+  products?: any[];
+  productLinks?: Record<string, string>;
 }
 
 export interface TestimonialsContent {
@@ -93,7 +95,7 @@ export const defaultTopInfoConfig: TopInfoConfig = {
   mode: "coupon",
   customText: "",
   customCtaLabel: "Shop Now",
-  customCtaHref: "/product-list",
+  customCtaHref: "/",
 };
 
 const defaultSections: HomepageSections = {

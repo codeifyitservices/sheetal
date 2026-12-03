@@ -39,6 +39,19 @@ import { getLogoUrl } from "../services/settingsService";
 const SearchModal = dynamic(() => import("./SearchModal"));
 
 const GUEST_CART_KEY = "guest_cart";
+const GUEST_WISHLIST_KEY = "guest_wishlist";
+
+const readGuestWishlistCount = () => {
+  if (typeof window === "undefined") return 0;
+  try {
+    const raw = localStorage.getItem(GUEST_WISHLIST_KEY);
+    if (!raw) return 0;
+    const items = JSON.parse(raw);
+    return Array.isArray(items) ? items.length : 0;
+  } catch {
+    return 0;
+  }
+};
 
 const readGuestCartCount = () => {
   if (typeof window === "undefined") return 0;
@@ -368,13 +381,35 @@ const NavbarUserIcon: React.FC<NavbarUserIconProps> = ({
   );
 };
 
+const NAV_FIT_BUFFER_PX = 8;
+
+const hasSameNavItemsSignature = (
+  prevItems: NavbarNavItem[],
+  nextItems: NavbarNavItem[],
+) =>
+  prevItems.length === nextItems.length &&
+  prevItems.every(
+    (item, index) =>
+      item.id === nextItems[index]?.id &&
+      item.label === nextItems[index]?.label &&
+      item.href === nextItems[index]?.href &&
+      Boolean(item.hidden) === Boolean(nextItems[index]?.hidden),
+  );
+
+const hasSameNavItemRefs = (
+  prevItems: NavbarNavItem[],
+  nextItems: NavbarNavItem[],
+) =>
+  prevItems.length === nextItems.length &&
+  prevItems.every((item, index) => item === nextItems[index]);
+
 const DesktopMeasureNavItem = ({ item }: { item: NavbarNavItem }) => {
   const hasChildren = item.children && item.children.length > 0;
   const hasDropdownIndicator =
     hasChildren || (item.isCategory && hasTags(item));
 
   return (
-    <span className="h-full px-[19px] !text-[#b3a660] tracking-[1px] text-[16px] inline-flex items-center gap-2 whitespace-nowrap">
+    <span className="h-full px-[19px] !text-[#b3a660] tracking-[1px] text-[16px] inline-flex items-center gap-2 whitespace-nowrap shrink-0">
       {item.label}
       {hasDropdownIndicator && (
         <svg
@@ -413,7 +448,7 @@ const DesktopMenuItem = ({
 
   return (
     <li
-      className="relative group h-full self-stretch flex"
+      className="relative group h-full self-stretch flex shrink-0"
       onMouseEnter={() => {
         if (!isMegaMenu) return;
         if (item._id) {
@@ -425,7 +460,7 @@ const DesktopMenuItem = ({
     >
       <Link
         href={item.href || "#"}
-        className="h-full px-[19px] !text-[#b3a660] tracking-[1px] text-[16px] hover:text-white transition-colors inline-flex items-center gap-2"
+        className="h-full px-[19px] !text-[#b3a660] tracking-[1px] text-[16px] hover:text-white transition-colors inline-flex items-center gap-2 whitespace-nowrap shrink-0"
       >
         {item.label}
         {(hasChildren || isMegaMenu) && (
@@ -504,17 +539,17 @@ const DesktopMoreMenu = ({
   onOpen: () => void;
   onClose: () => void;
 }) => {
-  if (!items.length) return null;
+  if (!items?.length) return null;
 
   return (
     <li
-      className="relative group h-full self-stretch flex"
+      className="relative group h-full self-stretch flex shrink-0"
       onMouseEnter={onOpen}
       onMouseLeave={onClose}
     >
       <button
         type="button"
-        className="h-full px-[19px] !text-[#b3a660] tracking-[1px] text-[16px] hover:text-white transition-colors inline-flex items-center gap-2"
+        className="h-full px-[19px] !text-[#b3a660] tracking-[1px] text-[16px] hover:text-white transition-colors inline-flex items-center gap-2 whitespace-nowrap shrink-0"
         aria-expanded={isOpen}
         aria-haspopup="menu"
       >
@@ -733,8 +768,8 @@ const MobileMenuOverlay = ({
 
   return (
     <div
-      className={`fixed inset-0 z-[10000] bg-black/60 transition-opacity duration-300 md:hidden ${
-        isOpen ? "opacity-100 visible" : "opacity-0 invisible"
+      className={`fixed inset-0 z-[10000] bg-black/60 overflow-hidden transition-opacity duration-300 md:hidden ${
+        isOpen ? "opacity-100 visible" : "opacity-0 invisible pointer-events-none"
       }`}
     >
       <nav
@@ -861,12 +896,25 @@ const NavbarInner = ({
   const [cartPopupProductName, setCartPopupProductName] = useState("");
   const [isCartPopupHovered, setIsCartPopupHovered] = useState(false);
   const [navbarBottom, setNavbarBottom] = useState(0);
+  const DEFAULT_INITIAL_VISIBLE_COUNT = 7;
+  const navItems = useMemo(
+    () => initialNavItems.filter((item) => !item.hidden),
+    [initialNavItems],
+  );
   const [desktopVisibleItems, setDesktopVisibleItems] = useState<
     NavbarNavItem[]
-  >(() => initialNavItems);
+  >(() =>
+    navItems.length > DEFAULT_INITIAL_VISIBLE_COUNT
+      ? navItems.slice(0, DEFAULT_INITIAL_VISIBLE_COUNT)
+      : navItems,
+  );
   const [desktopOverflowItems, setDesktopOverflowItems] = useState<
     NavbarNavItem[]
-  >([]);
+  >(() =>
+    navItems.length > DEFAULT_INITIAL_VISIBLE_COUNT
+      ? navItems.slice(DEFAULT_INITIAL_VISIBLE_COUNT)
+      : [],
+  );
   const [isMoreMenuOpen, setIsMoreMenuOpen] = useState(false);
   const headerRef = useRef<HTMLDivElement | null>(null);
   const desktopNavRef = useRef<HTMLDivElement | null>(null);
@@ -875,18 +923,16 @@ const NavbarInner = ({
   const cartPopupRemainingMsRef = useRef(5000);
   const itemMeasureRefs = useRef<Record<string, HTMLLIElement | null>>({});
   const moreMeasureRef = useRef<HTMLLIElement | null>(null);
-  const navItems = useMemo(() => initialNavItems, [initialNavItems]);
+  const lastNavItemsRef = useRef<NavbarNavItem[]>(navItems);
   const pathname = usePathname();
-  const wishlistHref = isAuthenticatedUser
-    ? "/wishlist"
-    : "/login?redirect=/wishlist";
+  const wishlistHref = "/wishlist";
 
   const syncNavCounts = useCallback(async () => {
     const authenticated = isAuthenticated();
     setIsAuthenticatedUser(authenticated);
 
     if (!authenticated) {
-      setWishlistCount(0);
+      setWishlistCount(readGuestWishlistCount());
       setCartItemCount(readGuestCartCount());
       return;
     }
@@ -912,7 +958,7 @@ const NavbarInner = ({
           : 0,
       );
     } catch {
-      setWishlistCount(0);
+      setWishlistCount(readGuestWishlistCount());
       setCartItemCount(readGuestCartCount());
     }
   }, []);
@@ -931,7 +977,7 @@ const NavbarInner = ({
         setCurrentUser(getUserDetails());
       } else {
         setCurrentUser(null);
-        setWishlistCount(0);
+        setWishlistCount(readGuestWishlistCount());
         setCartItemCount(readGuestCartCount());
       }
 
@@ -990,27 +1036,82 @@ const NavbarInner = ({
   }, [syncNavCounts]);
 
   const recalculateDesktopOverflow = useCallback(() => {
-    const navContainerWidth = desktopNavRef.current?.clientWidth || 0;
+    const applySplit = (
+      visibleItems: NavbarNavItem[],
+      overflowItems: NavbarNavItem[],
+    ) => {
+      setDesktopVisibleItems((prev) =>
+        hasSameNavItemRefs(prev, visibleItems) ? prev : visibleItems,
+      );
+      setDesktopOverflowItems((prev) =>
+        hasSameNavItemRefs(prev, overflowItems) ? prev : overflowItems,
+      );
+    };
 
-    if (!navContainerWidth || navItems.length === 0) {
-      setDesktopVisibleItems(navItems);
-      setDesktopOverflowItems([]);
+    if (navItems.length === 0) {
+      lastNavItemsRef.current = navItems;
+      applySplit([], []);
+      setActiveMegaMenuItem(null);
       return;
     }
 
-    const itemWidths = navItems.map(
-      (item) => itemMeasureRefs.current[item.id]?.offsetWidth || 0,
-    );
+    const headerEl = headerRef.current;
+    const navEl = desktopNavRef.current;
+    const isDesktopHeaderVisible =
+      Boolean(headerEl) &&
+      headerEl!.getClientRects().length > 0 &&
+      window.getComputedStyle(headerEl!).display !== "none";
+    const navContainerWidth = navEl
+      ? Math.floor(navEl.getBoundingClientRect().width)
+      : 0;
+
+    // Never collapse everything into visible items while the desktop header is
+    // hidden (e.g. via HideStorefrontHeader on /cart or /checkout/*, or <768px).
+    if (!isDesktopHeaderVisible || navContainerWidth <= 0) {
+      if (!hasSameNavItemsSignature(lastNavItemsRef.current, navItems)) {
+        lastNavItemsRef.current = navItems;
+        applySplit(
+          navItems.length > DEFAULT_INITIAL_VISIBLE_COUNT
+            ? navItems.slice(0, DEFAULT_INITIAL_VISIBLE_COUNT)
+            : navItems,
+          navItems.length > DEFAULT_INITIAL_VISIBLE_COUNT
+            ? navItems.slice(DEFAULT_INITIAL_VISIBLE_COUNT)
+            : [],
+        );
+      }
+      return;
+    }
+
+    setNavbarBottom(Math.round(headerEl!.getBoundingClientRect().bottom));
+
+    const itemWidths = navItems.map((item) => {
+      const node = itemMeasureRefs.current[item.id];
+      if (!node) return 0;
+      return Math.ceil(node.getBoundingClientRect().width || node.offsetWidth || 0);
+    });
+
+    // Wait until every active measurement node has laid out cleanly.
+    if (itemWidths.some((width) => width <= 0)) {
+      return;
+    }
+
+    lastNavItemsRef.current = navItems;
+
     const allItemsWidth = itemWidths.reduce((sum, width) => sum + width, 0);
 
-    if (allItemsWidth <= navContainerWidth) {
-      setDesktopVisibleItems(navItems);
-      setDesktopOverflowItems([]);
+    if (allItemsWidth <= navContainerWidth - NAV_FIT_BUFFER_PX) {
+      applySplit(navItems, []);
       return;
     }
 
-    const moreWidth = moreMeasureRef.current?.offsetWidth || 0;
-    const availableWidth = Math.max(navContainerWidth - moreWidth, 0);
+    const moreNode = moreMeasureRef.current;
+    const moreWidth = moreNode
+      ? Math.ceil(moreNode.getBoundingClientRect().width || moreNode.offsetWidth || 0)
+      : 0;
+    const availableWidth = Math.max(
+      navContainerWidth - moreWidth - NAV_FIT_BUFFER_PX,
+      0,
+    );
     let consumedWidth = 0;
     let lastVisibleIndex = -1;
 
@@ -1025,8 +1126,7 @@ const NavbarInner = ({
     }
 
     if (lastVisibleIndex < 0) {
-      setDesktopVisibleItems([]);
-      setDesktopOverflowItems(navItems);
+      applySplit([], navItems);
       setActiveMegaMenuItem(null);
       return;
     }
@@ -1034,8 +1134,7 @@ const NavbarInner = ({
     const visibleItems = navItems.slice(0, lastVisibleIndex + 1);
     const overflowItems = navItems.slice(lastVisibleIndex + 1);
 
-    setDesktopVisibleItems(visibleItems);
-    setDesktopOverflowItems(overflowItems);
+    applySplit(visibleItems, overflowItems);
     setActiveMegaMenuItem((currentItem) => {
       if (!currentItem) return null;
       return visibleItems.some((item) => item.id === currentItem.id)
@@ -1071,16 +1170,61 @@ const NavbarInner = ({
       window.removeEventListener("resize", requestUpdate);
       window.removeEventListener("scroll", requestUpdate);
     };
-  }, []);
+  }, [pathname]);
 
   useEffect(() => {
+    let isCancelled = false;
+    let frameId = 0;
+    let secondFrameId = 0;
+
+    const scheduleRecalculate = () => {
+      cancelAnimationFrame(frameId);
+      cancelAnimationFrame(secondFrameId);
+      frameId = requestAnimationFrame(() => {
+        if (isCancelled) return;
+        recalculateDesktopOverflow();
+        secondFrameId = requestAnimationFrame(() => {
+          if (!isCancelled) {
+            recalculateDesktopOverflow();
+          }
+        });
+      });
+    };
+
     recalculateDesktopOverflow();
-    window.addEventListener("resize", recalculateDesktopOverflow);
+    scheduleRecalculate();
+
+    window.addEventListener("resize", scheduleRecalculate);
+
+    let resizeObserver: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== "undefined") {
+      resizeObserver = new ResizeObserver(() => {
+        scheduleRecalculate();
+      });
+      if (desktopNavRef.current) {
+        resizeObserver.observe(desktopNavRef.current);
+      }
+      if (headerRef.current) {
+        resizeObserver.observe(headerRef.current);
+      }
+    }
+
+    if (typeof document !== "undefined" && document.fonts?.ready) {
+      void document.fonts.ready.then(() => {
+        if (!isCancelled) {
+          scheduleRecalculate();
+        }
+      });
+    }
 
     return () => {
-      window.removeEventListener("resize", recalculateDesktopOverflow);
+      isCancelled = true;
+      cancelAnimationFrame(frameId);
+      cancelAnimationFrame(secondFrameId);
+      window.removeEventListener("resize", scheduleRecalculate);
+      resizeObserver?.disconnect();
     };
-  }, [recalculateDesktopOverflow]);
+  }, [recalculateDesktopOverflow, pathname]);
 
   useEffect(() => {
     if (desktopOverflowItems.length === 0) {
@@ -1090,11 +1234,16 @@ const NavbarInner = ({
 
   const handleMouseEnterUser = () => setIsUserDropdownOpen(true);
   const handleMouseLeaveUser = () => setIsUserDropdownOpen(false);
-  const handleLogout = () => {
-    logout();
-    setCurrentUser(null);
-    toast.success("You have been logged out.");
-    router.push("/login");
+  const handleLogout = async () => {
+    try {
+      await logout();
+    } catch {
+      // Ignore logout errors
+    } finally {
+      setCurrentUser(null);
+      toast.success("You have been logged out.");
+      window.location.href = "/login";
+    }
   };
 
   const toggleMobileMenu = () => setIsMobileMenuOpen(!isMobileMenuOpen);
@@ -1167,6 +1316,7 @@ const NavbarInner = ({
                   width={150}
                   height={55}
                   className="h-[55px] w-[150px] object-contain"
+                  suppressHydrationWarning
                 />
               )}
             </Link>
@@ -1175,7 +1325,7 @@ const NavbarInner = ({
               ref={desktopNavRef}
               className="flex justify-center items-stretch self-stretch flex-1 min-w-0 mx-4 lg:mx-8 overflow-visible"
             >
-              <ul className="m-0 p-0 list-none inline-flex items-stretch self-stretch gap-0 min-w-0">
+              <ul className="m-0 p-0 list-none inline-flex items-stretch self-stretch gap-0 max-w-full">
                 {desktopVisibleItems.map((item, idx) => (
                   <DesktopMenuItem
                     key={`${item.id}-${idx}`}
@@ -1194,10 +1344,11 @@ const NavbarInner = ({
               </ul>
             </div>
 
-            <div className="flex items-center gap-4 shrink-0 self-stretch">
+            <div className="flex items-center gap-4 shrink-0 self-stretch relative z-10">
               <button
                 onClick={toggleSearch}
                 className="hover:opacity-80 transition-opacity cursor-pointer"
+                aria-label="Search"
               >
                 <Image
                   src="/assets/icons/search.svg"
@@ -1220,6 +1371,7 @@ const NavbarInner = ({
               <Link
                 href={wishlistHref}
                 className="relative hover:opacity-80 transition-opacity"
+                aria-label="Wishlist"
               >
                 <Image
                   src="/assets/icons/heart.svg"
@@ -1239,6 +1391,7 @@ const NavbarInner = ({
                 <Link
                   href="/cart"
                   className="relative hover:opacity-80 transition-opacity"
+                  aria-label="Shopping Cart"
                 >
                   <Image
                     src="/assets/icons/shopping-bag.png"
@@ -1293,11 +1446,12 @@ const NavbarInner = ({
           </div>
         </div>
 
-        <div className="absolute left-0 top-0 -z-10 opacity-0 pointer-events-none">
+        <div className="absolute left-0 top-0 -z-10 w-max whitespace-nowrap opacity-0 pointer-events-none">
           <ul className="m-0 p-0 list-none inline-flex items-stretch gap-0">
             {navItems.map((item) => (
               <li
                 key={`measure-${item.id}`}
+                className="shrink-0 inline-flex items-center"
                 ref={(node) => {
                   itemMeasureRefs.current[item.id] = node;
                 }}
@@ -1305,7 +1459,10 @@ const NavbarInner = ({
                 <DesktopMeasureNavItem item={item} />
               </li>
             ))}
-            <li ref={moreMeasureRef}>
+            <li
+              ref={moreMeasureRef}
+              className="shrink-0 inline-flex items-center"
+            >
               <DesktopMeasureNavItem
                 item={{
                   id: "more",
@@ -1347,6 +1504,7 @@ const NavbarInner = ({
         width={140}
         height={44}
         className="h-[44px] w-[140px] object-contain"
+        suppressHydrationWarning
       />
     </Link>
 

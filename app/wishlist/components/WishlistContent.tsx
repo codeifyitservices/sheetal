@@ -1,11 +1,11 @@
 "use client";
 import React, { useState } from "react";
 import { useWishlist } from "../../hooks/useWishlist";
+import { useCart } from "../../hooks/useCart";
 import WishlistItemCard from "./WishlistItemCard";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import toast from "react-hot-toast";
-import { addToCart as addToCartApi } from "../../services/cartService";
 import { getApiImageUrl } from "../../services/api";
 import {
   Product,
@@ -21,9 +21,11 @@ import {
   dispatchCartUpdated,
   dispatchWishlistUpdated,
 } from "../../hooks/shopEvents";
+import { getProductDisplayPrice } from "../../utils/productPricing";
 
 const WishlistContent = () => {
   const { wishlist, loading, toggleProductInWishlist } = useWishlist();
+  const { addToCart } = useCart();
   const router = useRouter();
   const [movingToCart, setMovingToCart] = useState<string | null>(null);
 
@@ -33,16 +35,10 @@ const WishlistContent = () => {
   const handleMoveToCart = async (product: Product) => {
     if (movingToCart) return;
 
-    if (!isAuthenticated()) {
-      logout();
-      redirectToLogin(router);
-      return;
-    }
-
-    const selectedVariant = product.variants.find((variant) =>
+    const selectedVariant = product.variants?.find((variant) =>
       variant.sizes?.some((size) => size.stock > 0),
     );
-    const selectedSize = selectedVariant?.sizes.find((size) => size.stock > 0);
+    const selectedSize = selectedVariant?.sizes?.find((size) => size.stock > 0);
 
     if (!selectedVariant || !selectedSize) {
       toast.error("This item is currently unavailable.");
@@ -54,7 +50,6 @@ const WishlistContent = () => {
       product.mainImage?.url || "/assets/placeholder-product.jpg",
     );
 
-    // Snapshot for potential rollback
     const productId = product._id;
     
     try {
@@ -63,50 +58,30 @@ const WishlistContent = () => {
       // Optimistically hide from wishlist
       setOptimisticRemovedIds(prev => new Set(prev).add(productId));
 
-      const cartResponse = await addToCartApi(
+      await addToCart(
         productId,
         selectedVariant._id,
         1,
         selectedSize.name,
         selectedSize.price || 0,
         selectedSize.discountPrice || selectedSize.price || 0,
-        selectedVariant.color?.name || "",
         variantImage,
+        selectedVariant.color?.name || "",
+        {
+          _id: product._id,
+          name: product.name,
+          slug: product.slug,
+          mainImage: product.mainImage,
+        },
+        selectedSize.stock,
       );
 
-      if (!cartResponse.success) {
-        // Rollback on cart failure
-        setOptimisticRemovedIds(prev => {
-          const next = new Set(prev);
-          next.delete(productId);
-          return next;
-        });
-        if (
-          (cartResponse as any).unauthorized ||
-          isAuthExpiredError(cartResponse.message)
-        ) {
-          logout();
-          redirectToLogin(router);
-          return;
-        }
-        toast.error(cartResponse.message || "Failed to move item to cart.");
-        return;
-      }
+      // Remove from wishlist (handles both authenticated server & guest localStorage)
+      await toggleProductInWishlist(productId);
 
-      // Sync backend wishlist (remove item)
-      // We don't wait for this to update UI since we already hid it optimistically
-      void toggleWishlistApi(productId).then((wishlistResponse) => {
-         if (wishlistResponse.success) {
-            dispatchWishlistUpdated();
-         } else {
-            console.error("Failed to remove from wishlist after cart add:", wishlistResponse.message);
-         }
-      });
-
-      dispatchCartUpdated();
       toast.success("Item moved to cart!");
     } catch (error) {
-      // Rollback on network failure
+      // Rollback on failure
       setOptimisticRemovedIds(prev => {
         const next = new Set(prev);
         next.delete(productId);
@@ -122,34 +97,32 @@ const WishlistContent = () => {
   const processedWishlist = wishlist
     .filter(p => !optimisticRemovedIds.has(p._id))
     .map((p) => {
-    let lowestPrice = Infinity;
-    let lowestMrp = Infinity;
+    const priceInfo = getProductDisplayPrice(p);
+    const lowestPrice = priceInfo.price;
+    const lowestMrp = priceInfo.mrp;
+    const discountPercent = priceInfo.hasDiscount
+      ? Math.round(((lowestMrp - lowestPrice) / lowestMrp) * 100)
+      : 0;
 
-    p.variants?.forEach((variant) => {
-      variant.sizes?.forEach((size) => {
-        const currentPrice =
-          size.discountPrice && size.discountPrice > 0
-            ? size.discountPrice
-            : size.price;
-        if (currentPrice > 0 && currentPrice < lowestPrice) {
-          lowestPrice = currentPrice;
-          lowestMrp = size.price;
-        }
-      });
-    });
+    const variantTotalStock = p.variants?.reduce(
+      (sum, v) =>
+        sum +
+        (v.sizes?.reduce(
+          (sSum, s) => sSum + (Number(s.stock) || 0),
+          0,
+        ) || 0),
+      0,
+    );
 
-    if (lowestPrice === Infinity) {
-      lowestPrice = 0;
-      lowestMrp = 0;
-    }
-
-    const discountPercent =
-      lowestMrp > 0 && lowestPrice < lowestMrp
-        ? Math.round(((lowestMrp - lowestPrice) / lowestMrp) * 100)
-        : 0;
+    const totalStock =
+      typeof variantTotalStock === "number" && p.variants && p.variants.length > 0
+        ? variantTotalStock
+        : (typeof p.stock === "number" ? Number(p.stock) : ((p as any).soldOut ? 0 : 10));
 
     return {
       ...p,
+      stock: totalStock,
+      totalStock,
       lowestPrice,
       lowestMrp,
       discountPercent,
@@ -172,7 +145,7 @@ const WishlistContent = () => {
           Looks like you haven't added anything to your wishlist yet.
         </p>
         <Link
-          href="/product-list"
+          href="/"
           className="inline-block bg-[#6b4a1f] text-white py-3 px-8 text-md tracking-wide hover:bg-opacity-90 transition cursor-pointer"
         >
           Continue Shopping

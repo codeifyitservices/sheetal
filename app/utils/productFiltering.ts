@@ -1,4 +1,5 @@
 import { Product } from "../services/productService";
+import { getProductDisplayPrice } from "./productPricing";
 
 export interface ActiveFilter {
   label: string;
@@ -37,23 +38,17 @@ export const applyFilters = (
         filtered = filtered.filter((p) =>
           p.variants?.some((v) => values.includes(v.color?.name ?? ""))
         );
+      } else if (type === "rating") {
+        filtered = filtered.filter((p) => {
+          const pRating = Math.round(p.averageRating || (p as any).rating || 0);
+          return values.some((val) => Number(val) === pRating);
+        });
       } else if (type === "price") {
         filtered = filtered.filter((p) =>
           values.some((val) => {
             const [min, max] = val.split("-").map(Number);
-            // We need to calculate the lowest price for the product to filter by price
-            let lowestPrice = Infinity;
-            p.variants?.forEach((variant) => {
-              variant.sizes?.forEach((size) => {
-                const currentPrice =
-                  size.discountPrice && size.discountPrice > 0
-                    ? size.discountPrice
-                    : size.price;
-                if (currentPrice > 0 && currentPrice < lowestPrice) {
-                  lowestPrice = currentPrice;
-                }
-              });
-            });
+            const priceInfo = getProductDisplayPrice(p);
+            const lowestPrice = priceInfo.price;
             return lowestPrice >= min && (isNaN(max) || lowestPrice <= max);
           })
         );
@@ -91,4 +86,24 @@ export const applyFilters = (
   );
 
   return filtered;
+};
+
+export const isProductInStock = (p: Product | null | undefined): boolean => {
+  if (!p || !p._id || !p.name || !p.slug) return false;
+  if (p.status && p.status !== "Active") return false;
+  if ((p as any).isActive === false) return false;
+
+  const hasVariantSizes = p.variants?.some(
+    (v) => Array.isArray(v.sizes) && v.sizes.length > 0,
+  );
+
+  if (hasVariantSizes) {
+    const hasVariantStock = p.variants?.some((v) =>
+      v.sizes?.some((s) => Number(s.stock || 0) > 0),
+    );
+    const hasOverallStock = p.stock === undefined || Number(p.stock) > 0;
+    return Boolean(hasVariantStock && hasOverallStock);
+  }
+
+  return Number(p.stock || 0) > 0;
 };

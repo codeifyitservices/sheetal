@@ -1,6 +1,6 @@
 "use client";
 
-import React from "react";
+import React, { useState, useEffect } from "react";
 import Link from "next/link";
 import Image from "next/image";
 import StarRating from "./StarRating";
@@ -9,7 +9,7 @@ import { buildProductHref } from "../../utils/productRoutes";
 interface ProductCardProps {
   product: any;
   isWishlisted?: boolean;
-  onToggleWishlist?: (productId: string) => void;
+  onToggleWishlist?: (productId: string, product?: any) => void;
 }
 
 const ProductCard = ({
@@ -19,6 +19,20 @@ const ProductCard = ({
 }: ProductCardProps) => {
   const wishlistProductId = product.productId || product._id;
   const productHref = buildProductHref(product);
+
+  const fallbackImage = "/assets/placeholder-product.jpg";
+  const [imgSrc, setImgSrc] = useState(product.image || fallbackImage);
+  const [hoverImgSrc, setHoverImgSrc] = useState(
+    product.hoverImage || product.image || fallbackImage,
+  );
+
+  useEffect(() => {
+    setImgSrc(product.image || fallbackImage);
+  }, [product.image]);
+
+  useEffect(() => {
+    setHoverImgSrc(product.hoverImage || product.image || fallbackImage);
+  }, [product.hoverImage, product.image]);
 
   return (
     <div className="p-2 group h-full flex flex-col">
@@ -36,9 +50,10 @@ const ProductCard = ({
           <button
             type="button"
             className="p-2 rounded-full shadow-md cursor-pointer hover:text-white transition-colors"
+            aria-label={isWishlisted ? "Remove from wishlist" : "Add to wishlist"}
             onClick={() => {
               if (wishlistProductId && onToggleWishlist) {
-                onToggleWishlist(wishlistProductId);
+                onToggleWishlist(wishlistProductId, product);
               }
             }}
           >
@@ -59,16 +74,18 @@ const ProductCard = ({
         <Link href={productHref}>
           <div className="relative aspect-[3/4]">
             <Image
-              src={product.image || "/assets/placeholder-product.jpg"}
-              alt={product.name}
+              src={imgSrc}
+              alt={product.name || "Product"}
               fill
               className="object-cover transition-opacity duration-500 group-hover:opacity-0 rounded-lg"
+              onError={() => setImgSrc(fallbackImage)}
             />
             <Image
-              src={product.hoverImage || "/assets/placeholder-product.jpg"}
-              alt={product.name}
+              src={hoverImgSrc}
+              alt={product.name || "Product"}
               fill
               className="object-cover absolute top-0 left-0 opacity-0 transition-opacity duration-500 group-hover:opacity-100 rounded-lg"
+              onError={() => setHoverImgSrc(fallbackImage)}
             />
           </div>
         </Link>
@@ -96,7 +113,10 @@ const ProductCard = ({
           </div>
 
           <div className="flex items-center gap-2 text-sm">
-            {product.mrp !== undefined && product.price !== undefined && Number(product.mrp) !== Number(product.price) ? (
+            {product.price !== undefined &&
+            product.price !== null &&
+            Number(product.price) >= 0 &&
+            Number(product.mrp) > Number(product.price) ? (
               <>
                 <span className="font-normal text-[16px] text-[#281b00]">
                   ₹{" "}
@@ -116,14 +136,25 @@ const ProductCard = ({
                   </span>
                 )}
               </>
-            ) : (
+            ) : product.price !== undefined &&
+              product.price !== null &&
+              Number(product.price) >= 0 ? (
+              <span className="font-normal text-[16px] text-[#281b00]">
+                ₹{" "}
+                {typeof product.price === "number"
+                  ? product.price.toFixed(2)
+                  : product.price}
+              </span>
+            ) : Number(product.mrp) > 0 ? (
               <span className="font-normal text-[16px] text-[#281b00]">
                 ₹{" "}
                 {typeof product.mrp === "number"
                   ? product.mrp.toFixed(2)
-                  : typeof product.price === "number"
-                  ? product.price.toFixed(2)
-                  : (product.mrp || product.price)}
+                  : product.mrp}
+              </span>
+            ) : (
+              <span className="font-normal text-[16px] text-[#683e14]">
+                Price on Request
               </span>
             )}
           </div>
