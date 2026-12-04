@@ -203,7 +203,7 @@ const NewArrivals = ({ content }: { content?: NewArrivalsContent }) => {
                 </>
               ) : (
                 <span className="text-[16px] text-[#000000] font-medium whitespace-nowrap">
-                  {displayPrice.mrp}
+                  {displayPrice.price}
                 </span>
               )}
             </div>
