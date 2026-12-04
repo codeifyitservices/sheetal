@@ -1,6 +1,7 @@
 import { API_BASE_URL } from "./api";
 
 export interface EnquiryPayload {
+  productId?: string;
   productName: string;
   size: string;
   name: string;
@@ -13,7 +14,10 @@ export const submitEnquiry = async (payload: EnquiryPayload) => {
   const res = await fetch(`${API_BASE_URL}/enquiry`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(payload),
+    body: JSON.stringify({
+      ...payload,
+      product: payload.productId,
+    }),
   });
 
   const data = await res.json();

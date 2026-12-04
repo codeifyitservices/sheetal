@@ -1120,6 +1120,7 @@ const ProductDetailClient = ({ slug }: { slug: string }) => {
       <EnquireModal
         isOpen={enquireModalOpen}
         onClose={() => setEnquireModalOpen(false)}
+        productId={product._id}
         productTitle={product.name}
         sizes={productInfoData.allSizes}
         defaultSize={selectedSize}

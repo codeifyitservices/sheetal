@@ -5,6 +5,7 @@ import { submitEnquiry } from "@/app/services/enquireService";
 interface EnquireModalProps {
   isOpen: boolean;
   onClose: () => void;
+  productId?: string;
   productTitle: string;
   sizes?: { name: string }[];
   defaultSize?: string;
@@ -14,6 +15,7 @@ interface EnquireModalProps {
 const EnquireModal: React.FC<EnquireModalProps> = ({
   isOpen,
   onClose,
+  productId,
   productTitle,
   sizes = [],
   defaultSize = "",
@@ -69,6 +71,7 @@ const EnquireModal: React.FC<EnquireModalProps> = ({
     setIsSubmitting(true);
     try {
       await submitEnquiry({
+        productId,
         productName: productTitle,
         size: selectedSize,
         name: name.trim(),
